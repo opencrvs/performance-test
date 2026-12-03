@@ -29,13 +29,13 @@ function headers(token: string) {
 /**
  * tRPC mutation (POST).
  * Wire format: POST {eventsUrl}/{procedure}?batch=1
- * Body: {"0": {"json": <input>}}
- * Response: [{"result": {"data": {"json": <output>}}}]
+ * Body: {"0": <input>}
+ * Response: [{"result": {"data": <output>}}]
  */
 function call(token: string, procedure: string, input: object) {
   const res = http.post(
     `${config.eventsUrl}/${procedure}?batch=1`,
-    JSON.stringify({ "0": { json: input } }),
+    JSON.stringify({ "0": input }),
     { headers: headers(token), tags: { name: procedure } }
   );
   const ok = check(res, {
@@ -54,7 +54,7 @@ function call(token: string, procedure: string, input: object) {
  * Wire format: GET {eventsUrl}/{procedure}?batch=1&input=<encoded>
  */
 function query(token: string, procedure: string, input: object | string) {
-  const encoded = encodeURIComponent(JSON.stringify({ "0": { json: input } }));
+  const encoded = encodeURIComponent(JSON.stringify({ "0": input }));
   const res = http.get(
     `${config.eventsUrl}/${procedure}?batch=1&input=${encoded}`,
     { headers: headers(token), tags: { name: procedure } }
@@ -70,11 +70,11 @@ function query(token: string, procedure: string, input: object | string) {
   return res;
 }
 
-/** Extracts the result payload from a tRPC batch+SuperJSON response. Returns null on non-JSON or unexpected shape. */
+/** Extracts the result payload from a tRPC batch response. Returns null on non-JSON or unexpected shape. */
 function unwrap<T>(res: ReturnType<typeof http.post>): T | null {
   try {
-    const batch = res.json() as Array<{ result: { data: { json: T } } }>;
-    return batch[0]?.result?.data?.json ?? null;
+    const batch = res.json() as Array<{ result: { data: T } }>;
+    return batch[0]?.result?.data ?? null;
   } catch {
     return null;
   }
@@ -243,13 +243,6 @@ export function workqueueCount(
         clauses: [
           {
             assignedTo: { type: "exact", term: userId },
-            createdBy: null,
-            updatedBy: null,
-            updatedByUserRole: null,
-            createdAtLocation: null,
-            updatedAtLocation: null,
-            "legalStatuses.DECLARED.createdAtLocation": null,
-            "legalStatuses.REGISTERED.createdAtLocation": null,
           },
         ],
       },
@@ -262,13 +255,6 @@ export function workqueueCount(
           {
             updatedAt: { type: "timePeriod", term: "last7Days" },
             updatedBy: { type: "exact", term: userId },
-            assignedTo: null,
-            createdBy: null,
-            updatedByUserRole: null,
-            createdAtLocation: null,
-            updatedAtLocation: null,
-            "legalStatuses.DECLARED.createdAtLocation": null,
-            "legalStatuses.REGISTERED.createdAtLocation": null,
           },
         ],
       },
@@ -281,13 +267,6 @@ export function workqueueCount(
           {
             updatedAtLocation: { type: "within", location: locationId },
             flags: { anyOf: ["incomplete"], noneOf: ["rejected"] },
-            assignedTo: null,
-            createdBy: null,
-            updatedBy: null,
-            updatedByUserRole: null,
-            createdAtLocation: null,
-            "legalStatuses.DECLARED.createdAtLocation": null,
-            "legalStatuses.REGISTERED.createdAtLocation": null,
           },
         ],
       },
@@ -303,13 +282,6 @@ export function workqueueCount(
               location: locationId,
             },
             flags: { anyOf: ["potential-duplicate"] },
-            assignedTo: null,
-            createdBy: null,
-            updatedBy: null,
-            updatedByUserRole: null,
-            createdAtLocation: null,
-            updatedAtLocation: null,
-            "legalStatuses.REGISTERED.createdAtLocation": null,
           },
         ],
       },
@@ -322,13 +294,6 @@ export function workqueueCount(
           {
             createdAtLocation: { type: "within", location: locationId },
             flags: { anyOf: ["rejected"] },
-            assignedTo: null,
-            createdBy: null,
-            updatedBy: null,
-            updatedByUserRole: null,
-            updatedAtLocation: null,
-            "legalStatuses.DECLARED.createdAtLocation": null,
-            "legalStatuses.REGISTERED.createdAtLocation": null,
           },
         ],
       },
@@ -348,13 +313,6 @@ export function workqueueCount(
               anyOf: ["approval-required-for-late-registration"],
               noneOf: ["potential-duplicate"],
             },
-            assignedTo: null,
-            createdBy: null,
-            updatedBy: null,
-            updatedByUserRole: null,
-            createdAtLocation: null,
-            updatedAtLocation: null,
-            "legalStatuses.REGISTERED.createdAtLocation": null,
           },
         ],
       },
@@ -377,13 +335,6 @@ export function workqueueCount(
                 "potential-duplicate",
               ],
             },
-            assignedTo: null,
-            createdBy: null,
-            updatedBy: null,
-            updatedByUserRole: null,
-            createdAtLocation: null,
-            updatedAtLocation: null,
-            "legalStatuses.REGISTERED.createdAtLocation": null,
           },
         ],
       },
@@ -401,13 +352,6 @@ export function workqueueCount(
                 "escalated-to-provincial-registrar",
               ],
             },
-            assignedTo: null,
-            createdBy: null,
-            updatedBy: null,
-            updatedByUserRole: null,
-            updatedAtLocation: null,
-            "legalStatuses.DECLARED.createdAtLocation": null,
-            "legalStatuses.REGISTERED.createdAtLocation": null,
           },
         ],
       },
@@ -420,13 +364,6 @@ export function workqueueCount(
           {
             updatedAtLocation: { type: "within", location: locationId },
             flags: { anyOf: ["register:requested"] },
-            assignedTo: null,
-            createdBy: null,
-            updatedBy: null,
-            updatedByUserRole: null,
-            createdAtLocation: null,
-            "legalStatuses.DECLARED.createdAtLocation": null,
-            "legalStatuses.REGISTERED.createdAtLocation": null,
           },
         ],
       },
@@ -445,13 +382,6 @@ export function workqueueCount(
               anyOf: ["pending-first-certificate-issuance"],
               noneOf: ["revoked", "correction-requested"],
             },
-            assignedTo: null,
-            createdBy: null,
-            updatedBy: null,
-            updatedByUserRole: null,
-            createdAtLocation: null,
-            updatedAtLocation: null,
-            "legalStatuses.DECLARED.createdAtLocation": null,
           },
         ],
       },
@@ -470,13 +400,6 @@ export function workqueueCount(
               anyOf: ["certified-copy-printed-in-advance-of-issuance"],
               noneOf: ["revoked", "correction-requested"],
             },
-            assignedTo: null,
-            createdBy: null,
-            updatedBy: null,
-            updatedByUserRole: null,
-            createdAtLocation: null,
-            updatedAtLocation: null,
-            "legalStatuses.DECLARED.createdAtLocation": null,
           },
         ],
       },
@@ -492,47 +415,15 @@ export function workqueueCount(
               location: locationId,
             },
             flags: { anyOf: ["correction-requested"], noneOf: ["revoked"] },
-            assignedTo: null,
-            createdBy: null,
-            updatedBy: null,
-            updatedByUserRole: null,
-            createdAtLocation: null,
-            updatedAtLocation: null,
-            "legalStatuses.DECLARED.createdAtLocation": null,
           },
         ],
       },
     },
   ];
 
-  // Build SuperJSON meta.values — every null field needs an ["undefined"] entry
-  const NULL_FIELDS = [
-    "assignedTo",
-    "createdBy",
-    "updatedBy",
-    "updatedByUserRole",
-    "createdAtLocation",
-    "updatedAtLocation",
-    "legalStatuses.DECLARED.createdAtLocation",
-    "legalStatuses.REGISTERED.createdAtLocation",
-  ];
-
-  const values: Record<string, string[]> = {};
-  slugs.forEach((slug, i) => {
-    const clause = slug.query.clauses[0];
-    NULL_FIELDS.forEach((field) => {
-      if (
-        field in clause &&
-        (clause as Record<string, unknown>)[field] === null
-      ) {
-        values[`${i}.query.clauses.0.${field}`] = ["undefined"];
-      }
-    });
-  });
-
   const res = http.post(
     `${config.eventsUrl}/workqueue.count?batch=1`,
-    JSON.stringify({ "0": { json: slugs, meta: { values } } }),
+    JSON.stringify({ "0": slugs }),
     { headers: headers(token), tags: { name: "workqueue.count" } }
   );
   check(res, { "workqueue.count: 200": (r) => r.status === 200 });
@@ -543,50 +434,28 @@ export function workqueueSearch(token: string, locationId: string): void {
     `${config.eventsUrl}/event.search?batch=1`,
     JSON.stringify({
       "0": {
-        json: {
-          query: {
-            type: "and",
-            clauses: [
-              {
-                status: { type: "exact", term: "DECLARED" },
-                "legalStatuses.DECLARED.createdAtLocation": {
-                  type: "within",
-                  location: locationId,
-                },
-                flags: {
-                  anyOf: ["validated"],
-                  noneOf: [
-                    "approval-required-for-late-registration",
-                    "potential-duplicate",
-                  ],
-                },
-                assignedTo: null,
-                createdBy: null,
-                updatedBy: null,
-                updatedByUserRole: null,
-                createdAtLocation: null,
-                updatedAtLocation: null,
-                "legalStatuses.REGISTERED.createdAtLocation": null,
+        query: {
+          type: "and",
+          clauses: [
+            {
+              status: { type: "exact", term: "DECLARED" },
+              "legalStatuses.DECLARED.createdAtLocation": {
+                type: "within",
+                location: locationId,
               },
-            ],
-          },
-          offset: 0,
-          limit: 10,
-          sort: [{ field: "updatedAt", direction: "desc" }],
+              flags: {
+                anyOf: ["validated"],
+                noneOf: [
+                  "approval-required-for-late-registration",
+                  "potential-duplicate",
+                ],
+              },
+            },
+          ],
         },
-        meta: {
-          values: {
-            "query.clauses.0.assignedTo": ["undefined"],
-            "query.clauses.0.createdBy": ["undefined"],
-            "query.clauses.0.updatedBy": ["undefined"],
-            "query.clauses.0.updatedByUserRole": ["undefined"],
-            "query.clauses.0.createdAtLocation": ["undefined"],
-            "query.clauses.0.updatedAtLocation": ["undefined"],
-            "query.clauses.0.legalStatuses.REGISTERED.createdAtLocation": [
-              "undefined",
-            ],
-          },
-        },
+        offset: 0,
+        limit: 10,
+        sort: [{ field: "updatedAt", direction: "desc" }],
       },
     }),
     { headers: headers(token), tags: { name: "workqueue.search" } }
