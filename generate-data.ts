@@ -18,6 +18,7 @@
  *   EVENTS_POSTGRES_URL  – default: postgres://events_app:app_password@localhost:5432/events
  *   BATCH_SIZE           – events per batch (default 100)
  *   SLEEP_MS             – pause between batches in ms (default 0)
+ *
  */
 
 import { faker } from "@faker-js/faker";
@@ -988,8 +989,18 @@ async function main() {
         eventParams,
       );
 
-      // Bulk-insert actions (parameterised per row to stay safe with types)
-      for (const row of actionRows) {
+      /***
+       * Limit is arbitrary. Technically it allows 2^16 parameters, so there is room for additional params.
+       */
+      const ACTION_ROWS_PER_INSERT = 1000;
+      // Bulk-insert actions
+      for (let i = 0; i < actionRows.length; i += ACTION_ROWS_PER_INSERT) {
+        const rows = actionRows.slice(i, i + ACTION_ROWS_PER_INSERT);
+        const values = rows.map(
+          (row, r) =>
+            `(${row.map((_, c) => `$${r * row.length + c + 1}`).join(",")})`,
+        );
+
         await client.query(
           `INSERT INTO app.event_actions
             (id, action_type, status, event_id, created_by, created_by_role,
@@ -997,8 +1008,8 @@ async function main() {
              assigned_to, registration_number, request_id, transaction_id,
              custom_action_type, content, annotation, declaration,
              original_action_id, created_by_signature)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
-          row,
+           VALUES ${values.join(", ")}`,
+          rows.flat(),
         );
       }
 
