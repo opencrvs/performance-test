@@ -1,8 +1,12 @@
 /**
- * Tennis-club-membership event seeder.
+ * Event seeder.
  *
  * Inserts randomised events into app.events with varied action chains
  * into app.event_actions, directly via pg. Designed for local development only.
+ *
+ * The seeder gets the event configurations from the running OpenCRVS. Each
+ * record gets a random event, and its declaration follows the form of that
+ * event.
  *
  * Usage:
  *   yarn seed-events [--count <number>] [-n <number>]
@@ -19,6 +23,38 @@
 import { faker } from "@faker-js/faker";
 import { Pool } from "pg";
 import { randomUUID } from "crypto";
+import { z } from "zod";
+import { createClient } from "@opencrvs/toolkit/api";
+import {
+  ActionFormConditionalContext,
+  ActionType,
+  ActionUpdate,
+  AddressType,
+  DeclarationActions,
+  DeclarationActionType,
+  EventConfig,
+  FieldConfig,
+  FieldReference,
+  FieldType,
+  FieldUpdateValue,
+  flattenFieldReference,
+  generateEmptyTestConditionalContext,
+  generateEventDocument,
+  getActionReviewFields,
+  getDeclaration,
+  getDeclarationFields,
+  getMixedPath,
+  isFieldReference,
+  LocationTypeV1,
+  omitHiddenFields,
+  omitHiddenPaginatedFields,
+  resolveEffectiveVersion,
+  SetAdministrativeAreaPayload,
+  SetLocationPayload,
+  toEventConfig,
+  UUID,
+  VersionedEventConfig,
+} from "@opencrvs/toolkit/events";
 
 // ─── Configuration ───────────────────────────────────────────────────────────
 
@@ -45,17 +81,23 @@ function parseMaxEvents(): number {
 
 const MAX_EVENTS = parseMaxEvents();
 
-const EVENT_TYPE = "tennis-club-membership";
+// The job runs in the namespace of OpenCRVS, so the short service names
+// resolve.
+const GATEWAY_URL = "http://gateway:7070";
+const EVENTS_URL = "http://events:5555";
+
+/** A seeded user. Each user can read the event configurations. */
+const USERNAME = "r.flnrtzbz";
+const PASSWORD = "test";
+
+/** Test environments accept this code for two-factor authentication. */
+const VERIFICATION_CODE = "000000";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 interface DbUser {
   id: string;
   role: string;
-}
-
-interface DbLocation {
-  id: string;
 }
 
 interface ActionRow {
@@ -91,7 +133,7 @@ const TRACKING_ID_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 /** Random 3-char prefix, fixed for the lifetime of the process. */
 const TRACKING_ID_PREFIX = Array.from(
   { length: 3 },
-  () => TRACKING_ID_CHARS[Math.floor(Math.random() * TRACKING_ID_CHARS.length)]
+  () => TRACKING_ID_CHARS[Math.floor(Math.random() * TRACKING_ID_CHARS.length)],
 ).join("");
 
 let trackingIdCounter = 0;
@@ -142,67 +184,367 @@ function advanceDateBySeconds(d: Date): Date {
   return new Date(d.getTime() + secondsMs);
 }
 
+// ─── Event configuration ─────────────────────────────────────────────────────
+
+const AuthenticateResponse = z.object({ nonce: z.string() });
+const VerifyCodeResponse = z.object({ token: z.string() });
+
+async function getToken(): Promise<string> {
+  const authenticateResponse = await fetch(`${GATEWAY_URL}/auth/authenticate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username: USERNAME, password: PASSWORD }),
+  });
+  const { nonce } = AuthenticateResponse.parse(
+    await authenticateResponse.json(),
+  );
+
+  const verifyResponse = await fetch(`${GATEWAY_URL}/auth/verifyCode`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ nonce, code: VERIFICATION_CODE }),
+  });
+  const { token } = VerifyCodeResponse.parse(await verifyResponse.json());
+
+  return token;
+}
+
+/** Returns each event configuration with all of its versions. */
+async function getEventConfigurations(): Promise<VersionedEventConfig[]> {
+  const client = createClient(EVENTS_URL, `Bearer ${await getToken()}`);
+
+  return VersionedEventConfig.array().parse(
+    await client.event.config.get.query(),
+  );
+}
+
+type ConfigurationVersion = {
+  versionId: string;
+  eventConfig: EventConfig;
+  conditionalContext: ActionFormConditionalContext;
+};
+
+/**
+ * Returns a function that gives the version that is in effect on a date. The
+ * events service uses the same rule when it creates a record. Thus a record
+ * with a date before a new version keeps the older form.
+ */
+function createVersionResolver(configuration: VersionedEventConfig) {
+  // A run asks for the same few versions for each record, and the conversion
+  // of a version is slow.
+  const versionsById = new Map<string, ConfigurationVersion>();
+
+  return (date: Date): ConfigurationVersion => {
+    const version = resolveEffectiveVersion(configuration, date, "UTC");
+    if (!version) {
+      throw new Error(
+        `Event '${configuration.id}' has no version in effect on ${date.toISOString()}`,
+      );
+    }
+
+    const cached = versionsById.get(version.id);
+    if (cached) {
+      return cached;
+    }
+
+    const eventConfig = toEventConfig(configuration, version);
+    const resolved = {
+      versionId: version.id,
+      eventConfig,
+      // Some conditionals count days from the DECLARE action, so the record
+      // in the context has one. See withDeclarationDate().
+      conditionalContext: {
+        ...generateEmptyTestConditionalContext(eventConfig),
+        eventDocument: generateEventDocument({
+          configuration: eventConfig,
+          actions: [
+            { type: ActionType.CREATE, declarationOverrides: {} },
+            { type: ActionType.DECLARE, declarationOverrides: {} },
+          ],
+        }),
+      },
+    };
+    versionsById.set(version.id, resolved);
+
+    return resolved;
+  };
+}
+
 // ─── Declaration generator ───────────────────────────────────────────────────
 
-function generateDeclaration(): object {
-  const firstName = faker.person.firstName();
-  const middleName = faker.helpers.maybe(() => faker.person.middleName(), {
-    probability: 0.3,
-  });
-  const surname = faker.person.lastName();
+type HierarchyPicker = ReturnType<typeof createHierarchyPicker>;
 
-  const recFirstName = faker.person.firstName();
-  const recMiddleName = faker.helpers.maybe(() => faker.person.middleName(), {
-    probability: 0.3,
-  });
-  const recSurname = faker.person.lastName();
-  const recRole = pick([
-    "Registrar",
-    "Coach",
-    "Club President",
-    "Secretary",
-    "Treasurer",
-  ]);
+function createHierarchyPicker(
+  administrativeAreas: SetAdministrativeAreaPayload[],
+  locations: SetLocationPayload[],
+) {
+  const childAreaIds = new Map<UUID | null, UUID[]>();
+  for (const { id, parentId } of administrativeAreas) {
+    childAreaIds.set(parentId, [...(childAreaIds.get(parentId) ?? []), id]);
+  }
+
+  const leafAreaIds = administrativeAreas
+    .map(({ id }) => id)
+    .filter((id) => !childAreaIds.has(id));
 
   return {
-    "applicant.name": {
-      firstname: firstName,
-      middlename: middleName ?? "",
-      surname,
+    /** Picks from all locations when the field gives no location types. */
+    pickLocation: (locationTypes: string[]) => {
+      const matches = locations.filter(
+        ({ locationType }) =>
+          locationTypes.length === 0 ||
+          (locationType !== null && locationTypes.includes(locationType)),
+      );
+
+      if (matches.length === 0) {
+        throw new Error(
+          `app.locations has no location of type ${locationTypes.join(" or ")}`,
+        );
+      }
+
+      return pick(matches).id;
     },
-    "applicant.dob": faker.date
-      .birthdate({ min: 5, max: 90, mode: "age" })
-      .toISOString()
-      .slice(0, 10),
-    "applicant.tob": `${String(faker.number.int({ min: 0, max: 23 })).padStart(
-      2,
-      "0"
-    )}:${String(faker.number.int({ min: 0, max: 59 })).padStart(2, "0")}`,
-    "applicant.registrationDuration": {
-      unit: pick(["Hours", "Days", "Minutes"]),
-      numericValue: faker.number.int({ min: 1, max: 72 }),
-    },
-    "recommender.name": {
-      firstname: recFirstName,
-      middlename: recMiddleName ?? "",
-      surname: recSurname,
-    },
-    "recommender.id": String(
-      faker.number.int({ min: 1000000000, max: 9999999999 })
-    ),
-    "recommender.none": false,
-    "recommender.role": recRole,
-    "recommender.device": pick(["Mobile phone", "Tablet", "Desktop computer"]),
-    "recommender.fullHonorificName": `${pick([
-      "Mr.",
-      "Mrs.",
-      "Ms.",
-      "Dr.",
-    ])} ${recFirstName} ${recSurname}`,
-    "recommender2.id": String(
-      faker.number.int({ min: 1000000000, max: 9999999999 })
-    ),
+    pickTopLevelArea: () => pick(childAreaIds.get(null) ?? []),
+    pickChildArea: (parentId: UUID) => pick(childAreaIds.get(parentId) ?? []),
+    /** An address points to an area at the lowest level of the hierarchy. */
+    pickLeafArea: () => pick(leafAreaIds),
   };
+}
+
+/**
+ * The date of the event is less than one year before the declaration. A birth
+ * that is one year old or older is a late registration, which shows other
+ * fields.
+ */
+const MAX_DAYS_FROM_EVENT_TO_DECLARATION = 364;
+const MIN_AGE_AT_EVENT_YEARS = 18;
+const MAX_AGE_AT_EVENT_YEARS = 90;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+type FieldValueContext = {
+  /** The date that the field `eventDateFieldId` gets. */
+  eventDate: Date;
+  /** The field that holds the date of the event, for example child.dob. */
+  eventDateFieldId?: string;
+  hierarchy: HierarchyPicker;
+  /** Gives the value of a field that comes earlier in the form. */
+  getValue: (reference: FieldReference) => unknown;
+};
+
+/**
+ * Returns `undefined` for a field that gets no value. These are fields that
+ * only show content, fields that an integration fills in, and files. The
+ * generator does not upload documents.
+ */
+function generateFieldValue(
+  field: FieldConfig,
+  { eventDate, eventDateFieldId, hierarchy, getValue }: FieldValueContext,
+): FieldUpdateValue | undefined {
+  switch (field.type) {
+    case FieldType.NAME:
+      return {
+        firstname: faker.person.firstName(),
+        middlename:
+          faker.helpers.maybe(() => faker.person.middleName(), {
+            probability: 0.3,
+          }) ?? "",
+        surname: faker.person.lastName(),
+      };
+    case FieldType.DATE: {
+      if (field.id === eventDateFieldId) {
+        return eventDate.toISOString().slice(0, 10);
+      }
+
+      // The other dates in a form are dates of birth. A parent, an informant
+      // or a deceased person is born before the event.
+      const latest = new Date(eventDate);
+      latest.setFullYear(eventDate.getFullYear() - MIN_AGE_AT_EVENT_YEARS);
+      const earliest = new Date(eventDate);
+      earliest.setFullYear(eventDate.getFullYear() - MAX_AGE_AT_EVENT_YEARS);
+
+      return faker.date
+        .between({ from: earliest, to: latest })
+        .toISOString()
+        .slice(0, 10);
+    }
+    case FieldType.AGE:
+      return {
+        age: faker.number.int({ min: 18, max: 70 }),
+        asOfDateRef: field.configuration?.asOfDate?.$$field,
+      };
+    case FieldType.TIME:
+      return faker.date.anytime().toISOString().slice(11, 16);
+    case FieldType.EMAIL:
+      return faker.internet.email().toLowerCase();
+    case FieldType.PHONE:
+      // A phone number has 10 digits and starts with 07 or 09.
+      return `0${pick([7, 9])}${faker.string.numeric(8)}`;
+    case FieldType.ID:
+      return faker.string.numeric({ length: 10, allowLeadingZeros: false });
+    case FieldType.SELECT:
+    case FieldType.RADIO_GROUP:
+      return field.options.length > 0 ? pick(field.options).value : undefined;
+    case FieldType.CHECKBOX:
+      return faker.datatype.boolean({ probability: 0.2 });
+    case FieldType.COUNTRY:
+      return field.defaultValue ?? faker.location.countryCode("alpha-3");
+    case FieldType.TEXT:
+      return faker.word.noun();
+    case FieldType.TEXTAREA:
+      return faker.lorem.sentence();
+    case FieldType.NUMBER:
+      return faker.number.int({ min: 1, max: 5 });
+    case FieldType.NUMBER_WITH_UNIT:
+      return field.options.length > 0
+        ? {
+            numericValue: faker.number.int({ min: 1, max: 72 }),
+            unit: pick(field.options).value,
+          }
+        : undefined;
+    case FieldType.LOCATION:
+      return hierarchy.pickLocation(field.configuration?.locationTypes ?? []);
+    case FieldType.FACILITY:
+      return hierarchy.pickLocation([LocationTypeV1.enum.HEALTH_FACILITY]);
+    case FieldType.OFFICE:
+      return hierarchy.pickLocation([LocationTypeV1.enum.CRVS_OFFICE]);
+    case FieldType.ADMINISTRATIVE_AREA: {
+      const partOf = field.configuration?.partOf;
+      if (!partOf) {
+        return hierarchy.pickTopLevelArea();
+      }
+
+      const parentId = UUID.safeParse(getValue(partOf));
+      return parentId.success
+        ? hierarchy.pickChildArea(parentId.data)
+        : undefined;
+    }
+    case FieldType.ADDRESS:
+      // A domestic address keeps the record in the administrative hierarchy
+      // of the database. The default value of an address field gives the
+      // home country.
+      return {
+        country:
+          field.defaultValue && "country" in field.defaultValue
+            ? field.defaultValue.country
+            : faker.location.countryCode("alpha-3"),
+        addressType: AddressType.DOMESTIC,
+        administrativeArea: hierarchy.pickLeafArea(),
+        streetLevelDetails: Object.fromEntries(
+          (field.configuration?.streetAddressForm ?? []).map(({ id }) => [
+            id,
+            faker.location.street(),
+          ]),
+        ),
+      };
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Fills the fields in the order of the form, because a field can read the
+ * value of an earlier field.
+ */
+function fillFields(
+  fields: FieldConfig[],
+  values: ActionUpdate,
+  context: FieldValueContext,
+) {
+  for (const field of fields) {
+    if (field.type === FieldType.FIELD_GROUP) {
+      const group: ActionUpdate = {};
+      values[field.id] = group;
+      fillFields(field.fields, group, context);
+      continue;
+    }
+
+    const value = generateFieldValue(field, context);
+    if (value !== undefined) {
+      values[field.id] = value;
+    }
+  }
+}
+
+/** Gives the CREATE and DECLARE actions of the context the declaration date. */
+function withDeclarationDate(
+  context: ActionFormConditionalContext,
+  declaredAt: Date,
+): ActionFormConditionalContext {
+  const createdAt = declaredAt.toISOString();
+
+  return {
+    ...context,
+    eventDocument: {
+      ...context.eventDocument,
+      actions: context.eventDocument.actions.map((action) => ({
+        ...action,
+        createdAt,
+      })),
+    },
+  };
+}
+
+function getReferencedValue(values: ActionUpdate, reference: FieldReference) {
+  return getMixedPath(values, flattenFieldReference(reference).join("."));
+}
+
+/** Generates the review page values of an action, for example REGISTER. */
+function generateAnnotation(
+  { eventConfig, conditionalContext }: ConfigurationVersion,
+  actionType: DeclarationActionType,
+  declaration: ActionUpdate,
+  declaredAt: Date,
+  hierarchy: HierarchyPicker,
+): ActionUpdate {
+  const fields = getActionReviewFields(eventConfig, actionType);
+  const annotation: ActionUpdate = {};
+
+  fillFields(fields, annotation, {
+    eventDate: declaredAt,
+    hierarchy,
+    getValue: (reference) =>
+      getReferencedValue({ ...declaration, ...annotation }, reference),
+  });
+
+  return (
+    omitHiddenFields(
+      fields,
+      { declaration, annotation },
+      withDeclarationDate(conditionalContext, declaredAt),
+    ).annotation ?? {}
+  );
+}
+
+function generateDeclaration(
+  { eventConfig, conditionalContext }: ConfigurationVersion,
+  declaredAt: Date,
+  hierarchy: HierarchyPicker,
+): ActionUpdate {
+  const values: ActionUpdate = {};
+
+  fillFields(getDeclarationFields(eventConfig), values, {
+    eventDate: new Date(
+      declaredAt.getTime() -
+        Math.random() * MAX_DAYS_FROM_EVENT_TO_DECLARATION * DAY_MS,
+    ),
+    // A config can also date the event by an action, for example DECLARE.
+    eventDateFieldId:
+      eventConfig.dateOfEvent && isFieldReference(eventConfig.dateOfEvent)
+        ? eventConfig.dateOfEvent.$$field
+        : undefined,
+    hierarchy,
+    getValue: (reference) => getReferencedValue(values, reference),
+  });
+
+  // The events service removes the values of hidden fields, so a stored
+  // declaration has no such values.
+  return (
+    omitHiddenPaginatedFields(
+      getDeclaration(eventConfig),
+      { declaration: values },
+      withDeclarationDate(conditionalContext, declaredAt),
+    ).declaration ?? {}
+  );
 }
 
 // ─── Action chain templates ──────────────────────────────────────────────────
@@ -428,23 +770,48 @@ async function main() {
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
 
-  // ── Bootstrap: load locations & users from DB ──
-  const { rows: locationRows } = await pool.query<DbLocation>(
-    "SELECT id FROM app.locations"
+  // ── Bootstrap: load event configurations from the API, places & users from DB ──
+  const configurations = await getEventConfigurations();
+  if (configurations.length === 0) {
+    console.error("❌ The country config has no events.");
+    await pool.end();
+    process.exit(1);
+  }
+  const versionResolvers = configurations.map(createVersionResolver);
+  console.log(
+    `📋 Loaded events: ${configurations.map(({ id }) => id).join(", ")}`,
+  );
+
+  const { rows: locationRows } = await pool.query(
+    `SELECT id, name, location_type AS "locationType",
+            administrative_area_id AS "administrativeAreaId"
+       FROM app.locations
+      WHERE deleted_at IS NULL`,
   );
   if (locationRows.length === 0) {
     console.error(
-      "❌ No locations found in app.locations — seed locations first."
+      "❌ No locations found in app.locations — seed locations first.",
     );
     await pool.end();
     process.exit(1);
   }
-  const locationIds = locationRows.map((r) => r.id);
+  const locations = SetLocationPayload.array().parse(locationRows);
+  const locationIds = locations.map((r) => r.id);
   console.log(`📍 Loaded ${locationIds.length} locations`);
+
+  const { rows: administrativeAreaRows } = await pool.query(
+    `SELECT id, name, parent_id AS "parentId"
+       FROM app.administrative_areas
+      WHERE deleted_at IS NULL`,
+  );
+  const hierarchy = createHierarchyPicker(
+    SetAdministrativeAreaPayload.array().parse(administrativeAreaRows),
+    locations,
+  );
 
   const { rows: userRows } = await pool.query<DbUser>(
     "SELECT id, role FROM app.users WHERE status = $1",
-    ["active"]
+    ["active"],
   );
   if (userRows.length === 0) {
     console.error("❌ No active users found in app.users — seed users first.");
@@ -463,7 +830,7 @@ async function main() {
     : "∞ (unlimited)";
   console.log(
     `\n🚀 Starting seeder: ${BATCH_SIZE} events/batch, ${SLEEP_MS}ms pause, target: ${limitLabel}\n` +
-      `   Press Ctrl+C to stop gracefully.\n`
+      `   Press Ctrl+C to stop gracefully.\n`,
   );
 
   while (!stopping && totalEvents < MAX_EVENTS) {
@@ -491,17 +858,22 @@ async function main() {
 
         const baseDate = randomBaseDate();
 
+        // The record keeps the version that is in effect on its date, as in
+        // the events service.
+        const version = pick(versionResolvers)(baseDate);
+
         // Insert event
         eventValues.push(
-          `($${paramIdx++}, $${paramIdx++}, $${paramIdx++}, $${paramIdx++}, $${paramIdx++}, $${paramIdx++}, 'initial')`
+          `($${paramIdx++}, $${paramIdx++}, $${paramIdx++}, $${paramIdx++}, $${paramIdx++}, $${paramIdx++}, $${paramIdx++})`,
         );
         eventParams.push(
           eventId,
-          EVENT_TYPE,
+          version.eventConfig.id,
           txIdInit,
           trackingId,
           baseDate,
-          baseDate
+          baseDate,
+          version.versionId,
         );
 
         // Pick a chain
@@ -512,8 +884,9 @@ async function main() {
           registrationNumber,
         });
 
-        // Generate the declaration once for this event
-        const declaration = generateDeclaration();
+        // Generated at the DECLARE action, because some conditionals count
+        // days from the date of that action.
+        let declaration: ActionUpdate = {};
 
         let ts = baseDate;
         let lastRequestedRow: unknown[] | null = null;
@@ -559,6 +932,9 @@ async function main() {
           } else {
             const actionId = randomUUID();
             const txId = spec.txGroup === "init" ? txIdInit : txIdMain;
+            if (spec.hasDeclaration) {
+              declaration = generateDeclaration(version, ts, hierarchy);
+            }
             const actionUser = pick(userRows);
             const locationId = pick(locationIds);
 
@@ -579,10 +955,15 @@ async function main() {
               spec.extras?.custom_action_type ?? null,
               spec.extras?.content ? JSON.stringify(spec.extras.content) : "{}",
               spec.hasAnnotation
-                ? JSON.stringify({
-                    "review.comment": faker.lorem.sentence(),
-                    "review.signature": null,
-                  })
+                ? JSON.stringify(
+                    generateAnnotation(
+                      version,
+                      DeclarationActions.parse(spec.actionType),
+                      declaration,
+                      ts,
+                      hierarchy,
+                    ),
+                  )
                 : null,
               spec.hasDeclaration
                 ? JSON.stringify(declaration)
@@ -604,7 +985,7 @@ async function main() {
       await client.query(
         `INSERT INTO app.events (id, event_type, transaction_id, tracking_id, created_at, updated_at, config_version_id)
          VALUES ${eventValues.join(", ")}`,
-        eventParams
+        eventParams,
       );
 
       // Bulk-insert actions (parameterised per row to stay safe with types)
@@ -617,7 +998,7 @@ async function main() {
              custom_action_type, content, annotation, declaration,
              original_action_id, created_by_signature)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
-          row
+          row,
         );
       }
 
@@ -626,8 +1007,8 @@ async function main() {
       const total = Date.now() - start;
       console.log(
         `✅ Batch ${batchNum}: +${eventsThisBatch} events | Total: ${totalEvents} events, ${totalActions} actions, took ${total}ms so ${Math.round(
-          total / eventsThisBatch
-        )}ms per event`
+          total / eventsThisBatch,
+        )}ms per event`,
       );
     } catch (err) {
       await client.query("ROLLBACK");
@@ -642,7 +1023,7 @@ async function main() {
   }
 
   console.log(
-    `\n🏁 Stopped. Inserted ${totalEvents} events and ${totalActions} actions total.\n`
+    `\n🏁 Stopped. Inserted ${totalEvents} events and ${totalActions} actions total.\n`,
   );
   await pool.end();
 }
