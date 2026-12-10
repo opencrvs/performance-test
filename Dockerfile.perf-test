@@ -28,4 +28,6 @@ FROM alpine:latest
 WORKDIR /app
 COPY --from=k6-builder /app/k6 /usr/bin/k6
 COPY --from=base /app/dist /app
+# The tests read the sample files at ../fixtures, relative to the bundles.
+COPY fixtures /fixtures
 ENTRYPOINT ["/usr/bin/k6"]

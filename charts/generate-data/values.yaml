@@ -11,6 +11,14 @@ job:
   backoffLimit: 0
   ttlSecondsAfterFinished: 3600
 
+# The bucket of the documents service. The generator stores the files of the records in it.
+s3:
+  endpoint: http://rustfs-0.rustfs.opencrvs-deps-dev.svc.cluster.local:3535
+  bucket: ocrvs
+  region: local
+  # The secret of the OpenCRVS namespace that the documents service reads. Keys: S3_ACCESS_KEY, S3_SECRET_KEY
+  usersSecret: s3-opencrvs-users
+
 postgres:
   user: events_app
   password: app_password

@@ -18,9 +18,15 @@ import {
   declareEvent,
   findUser,
   registerEvent,
-  searchByTrackingId
+  searchByTrackingId,
+  uploadFiles
 } from '../src/client'
-import { generateDeclaration } from '../src/data'
+import {
+  generateRecord,
+  loadEventSetup,
+  pickEventType,
+  type EventSetup
+} from '../src/events'
 import { smokeThresholds } from '../src/thresholds'
 
 export const options: Options = {
@@ -29,11 +35,14 @@ export const options: Options = {
   thresholds: smokeThresholds
 }
 
-export default function () {
+export const setup = loadEventSetup
+
+export default function (setup: EventSetup) {
   const { token, userId } = getSession()
+  const eventType = pickEventType(setup)
 
   // ── Step 1: Create event ──────────────────────────────────────────────────
-  const event = createEvent(token)
+  const event = createEvent(token, eventType)
 
   check(event, {
     'event created: has id': (e) => Boolean(e?.id),
@@ -45,13 +54,15 @@ export default function () {
     return
   }
 
+  const record = generateRecord(setup, event)
+
   // ── Step 2: Declare ───────────────────────────────────────────────────────
-  const declaration = generateDeclaration()
-  declareEvent(token, event.id, declaration)
+  uploadFiles(token, record.declaration, record.declareAnnotation)
+  declareEvent(token, event.id, record.declaration, record.declareAnnotation)
 
   // ── Step 3: Search for the event ──────────────────────────────────────────
   sleep(1.5)
-  const searchResult = searchByTrackingId(token, event.trackingId)
+  const searchResult = searchByTrackingId(token, eventType, event.trackingId)
 
   check(searchResult, {
     'search: event found': (r) => (r?.total ?? 0) > 0
@@ -61,7 +72,8 @@ export default function () {
   assignEvent(token, event.id, userId)
 
   // ── Step 5: Register ──────────────────────────────────────────────────────
-  registerEvent(token, event.id, declaration)
+  uploadFiles(token, record.registerAnnotation)
+  registerEvent(token, event.id, record.declaration, record.registerAnnotation)
 
   // ── Step 6: Find user ─────────────────────────────────────────────────────
   findUser(token, userId)

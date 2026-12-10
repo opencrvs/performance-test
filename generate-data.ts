@@ -18,44 +18,30 @@
  *   EVENTS_POSTGRES_URL  – default: postgres://events_app:app_password@localhost:5432/events
  *   BATCH_SIZE           – events per batch (default 100)
  *   SLEEP_MS             – pause between batches in ms (default 0)
+ *   S3_*                 – the bucket for the files of the records. See src/bucket.ts.
  *
  */
 
-import { faker } from "@faker-js/faker";
 import { Pool } from "pg";
 import { randomUUID } from "crypto";
 import { z } from "zod";
 import { createClient } from "@opencrvs/toolkit/api";
 import {
-  ActionFormConditionalContext,
-  ActionType,
   ActionUpdate,
-  AddressType,
   DeclarationActions,
-  DeclarationActionType,
-  EventConfig,
-  FieldConfig,
-  FieldReference,
-  FieldType,
-  FieldUpdateValue,
-  flattenFieldReference,
-  generateEmptyTestConditionalContext,
-  generateEventDocument,
-  getActionReviewFields,
-  getDeclaration,
-  getDeclarationFields,
-  getMixedPath,
-  isFieldReference,
-  LocationTypeV1,
-  omitHiddenFields,
-  omitHiddenPaginatedFields,
-  resolveEffectiveVersion,
   SetAdministrativeAreaPayload,
   SetLocationPayload,
-  toEventConfig,
   UUID,
   VersionedEventConfig,
 } from "@opencrvs/toolkit/events";
+import { createFileStore, RecordFile } from "./src/bucket";
+import {
+  createHierarchyPicker,
+  createVersionResolver,
+  generateAnnotation,
+  generateDeclaration,
+  getFileValues,
+} from "./src/declaration";
 
 // ─── Configuration ───────────────────────────────────────────────────────────
 
@@ -216,335 +202,6 @@ async function getEventConfigurations(): Promise<VersionedEventConfig[]> {
 
   return VersionedEventConfig.array().parse(
     await client.event.config.get.query(),
-  );
-}
-
-type ConfigurationVersion = {
-  versionId: string;
-  eventConfig: EventConfig;
-  conditionalContext: ActionFormConditionalContext;
-};
-
-/**
- * Returns a function that gives the version that is in effect on a date. The
- * events service uses the same rule when it creates a record. Thus a record
- * with a date before a new version keeps the older form.
- */
-function createVersionResolver(configuration: VersionedEventConfig) {
-  // A run asks for the same few versions for each record, and the conversion
-  // of a version is slow.
-  const versionsById = new Map<string, ConfigurationVersion>();
-
-  return (date: Date): ConfigurationVersion => {
-    const version = resolveEffectiveVersion(configuration, date, "UTC");
-    if (!version) {
-      throw new Error(
-        `Event '${configuration.id}' has no version in effect on ${date.toISOString()}`,
-      );
-    }
-
-    const cached = versionsById.get(version.id);
-    if (cached) {
-      return cached;
-    }
-
-    const eventConfig = toEventConfig(configuration, version);
-    const resolved = {
-      versionId: version.id,
-      eventConfig,
-      // Some conditionals count days from the DECLARE action, so the record
-      // in the context has one. See withDeclarationDate().
-      conditionalContext: {
-        ...generateEmptyTestConditionalContext(eventConfig),
-        eventDocument: generateEventDocument({
-          configuration: eventConfig,
-          actions: [
-            { type: ActionType.CREATE, declarationOverrides: {} },
-            { type: ActionType.DECLARE, declarationOverrides: {} },
-          ],
-        }),
-      },
-    };
-    versionsById.set(version.id, resolved);
-
-    return resolved;
-  };
-}
-
-// ─── Declaration generator ───────────────────────────────────────────────────
-
-type HierarchyPicker = ReturnType<typeof createHierarchyPicker>;
-
-function createHierarchyPicker(
-  administrativeAreas: SetAdministrativeAreaPayload[],
-  locations: SetLocationPayload[],
-) {
-  const childAreaIds = new Map<UUID | null, UUID[]>();
-  for (const { id, parentId } of administrativeAreas) {
-    childAreaIds.set(parentId, [...(childAreaIds.get(parentId) ?? []), id]);
-  }
-
-  const leafAreaIds = administrativeAreas
-    .map(({ id }) => id)
-    .filter((id) => !childAreaIds.has(id));
-
-  return {
-    /** Picks from all locations when the field gives no location types. */
-    pickLocation: (locationTypes: string[]) => {
-      const matches = locations.filter(
-        ({ locationType }) =>
-          locationTypes.length === 0 ||
-          (locationType !== null && locationTypes.includes(locationType)),
-      );
-
-      if (matches.length === 0) {
-        throw new Error(
-          `app.locations has no location of type ${locationTypes.join(" or ")}`,
-        );
-      }
-
-      return pick(matches).id;
-    },
-    pickTopLevelArea: () => pick(childAreaIds.get(null) ?? []),
-    pickChildArea: (parentId: UUID) => pick(childAreaIds.get(parentId) ?? []),
-    /** An address points to an area at the lowest level of the hierarchy. */
-    pickLeafArea: () => pick(leafAreaIds),
-  };
-}
-
-/**
- * The date of the event is less than one year before the declaration. A birth
- * that is one year old or older is a late registration, which shows other
- * fields.
- */
-const MAX_DAYS_FROM_EVENT_TO_DECLARATION = 364;
-const MIN_AGE_AT_EVENT_YEARS = 18;
-const MAX_AGE_AT_EVENT_YEARS = 90;
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-type FieldValueContext = {
-  /** The date that the field `eventDateFieldId` gets. */
-  eventDate: Date;
-  /** The field that holds the date of the event, for example child.dob. */
-  eventDateFieldId?: string;
-  hierarchy: HierarchyPicker;
-  /** Gives the value of a field that comes earlier in the form. */
-  getValue: (reference: FieldReference) => unknown;
-};
-
-/**
- * Returns `undefined` for a field that gets no value. These are fields that
- * only show content, fields that an integration fills in, and files. The
- * generator does not upload documents.
- */
-function generateFieldValue(
-  field: FieldConfig,
-  { eventDate, eventDateFieldId, hierarchy, getValue }: FieldValueContext,
-): FieldUpdateValue | undefined {
-  switch (field.type) {
-    case FieldType.NAME:
-      return {
-        firstname: faker.person.firstName(),
-        middlename:
-          faker.helpers.maybe(() => faker.person.middleName(), {
-            probability: 0.3,
-          }) ?? "",
-        surname: faker.person.lastName(),
-      };
-    case FieldType.DATE: {
-      if (field.id === eventDateFieldId) {
-        return eventDate.toISOString().slice(0, 10);
-      }
-
-      // The other dates in a form are dates of birth. A parent, an informant
-      // or a deceased person is born before the event.
-      const latest = new Date(eventDate);
-      latest.setFullYear(eventDate.getFullYear() - MIN_AGE_AT_EVENT_YEARS);
-      const earliest = new Date(eventDate);
-      earliest.setFullYear(eventDate.getFullYear() - MAX_AGE_AT_EVENT_YEARS);
-
-      return faker.date
-        .between({ from: earliest, to: latest })
-        .toISOString()
-        .slice(0, 10);
-    }
-    case FieldType.AGE:
-      return {
-        age: faker.number.int({ min: 18, max: 70 }),
-        asOfDateRef: field.configuration?.asOfDate?.$$field,
-      };
-    case FieldType.TIME:
-      return faker.date.anytime().toISOString().slice(11, 16);
-    case FieldType.EMAIL:
-      return faker.internet.email().toLowerCase();
-    case FieldType.PHONE:
-      // A phone number has 10 digits and starts with 07 or 09.
-      return `0${pick([7, 9])}${faker.string.numeric(8)}`;
-    case FieldType.ID:
-      return faker.string.numeric({ length: 10, allowLeadingZeros: false });
-    case FieldType.SELECT:
-    case FieldType.RADIO_GROUP:
-      return field.options.length > 0 ? pick(field.options).value : undefined;
-    case FieldType.CHECKBOX:
-      return faker.datatype.boolean({ probability: 0.2 });
-    case FieldType.COUNTRY:
-      return field.defaultValue ?? faker.location.countryCode("alpha-3");
-    case FieldType.TEXT:
-      return faker.word.noun();
-    case FieldType.TEXTAREA:
-      return faker.lorem.sentence();
-    case FieldType.NUMBER:
-      return faker.number.int({ min: 1, max: 5 });
-    case FieldType.NUMBER_WITH_UNIT:
-      return field.options.length > 0
-        ? {
-            numericValue: faker.number.int({ min: 1, max: 72 }),
-            unit: pick(field.options).value,
-          }
-        : undefined;
-    case FieldType.LOCATION:
-      return hierarchy.pickLocation(field.configuration?.locationTypes ?? []);
-    case FieldType.FACILITY:
-      return hierarchy.pickLocation([LocationTypeV1.enum.HEALTH_FACILITY]);
-    case FieldType.OFFICE:
-      return hierarchy.pickLocation([LocationTypeV1.enum.CRVS_OFFICE]);
-    case FieldType.ADMINISTRATIVE_AREA: {
-      const partOf = field.configuration?.partOf;
-      if (!partOf) {
-        return hierarchy.pickTopLevelArea();
-      }
-
-      const parentId = UUID.safeParse(getValue(partOf));
-      return parentId.success
-        ? hierarchy.pickChildArea(parentId.data)
-        : undefined;
-    }
-    case FieldType.ADDRESS:
-      // A domestic address keeps the record in the administrative hierarchy
-      // of the database. The default value of an address field gives the
-      // home country.
-      return {
-        country:
-          field.defaultValue && "country" in field.defaultValue
-            ? field.defaultValue.country
-            : faker.location.countryCode("alpha-3"),
-        addressType: AddressType.DOMESTIC,
-        administrativeArea: hierarchy.pickLeafArea(),
-        streetLevelDetails: Object.fromEntries(
-          (field.configuration?.streetAddressForm ?? []).map(({ id }) => [
-            id,
-            faker.location.street(),
-          ]),
-        ),
-      };
-    default:
-      return undefined;
-  }
-}
-
-/**
- * Fills the fields in the order of the form, because a field can read the
- * value of an earlier field.
- */
-function fillFields(
-  fields: FieldConfig[],
-  values: ActionUpdate,
-  context: FieldValueContext,
-) {
-  for (const field of fields) {
-    if (field.type === FieldType.FIELD_GROUP) {
-      const group: ActionUpdate = {};
-      values[field.id] = group;
-      fillFields(field.fields, group, context);
-      continue;
-    }
-
-    const value = generateFieldValue(field, context);
-    if (value !== undefined) {
-      values[field.id] = value;
-    }
-  }
-}
-
-/** Gives the CREATE and DECLARE actions of the context the declaration date. */
-function withDeclarationDate(
-  context: ActionFormConditionalContext,
-  declaredAt: Date,
-): ActionFormConditionalContext {
-  const createdAt = declaredAt.toISOString();
-
-  return {
-    ...context,
-    eventDocument: {
-      ...context.eventDocument,
-      actions: context.eventDocument.actions.map((action) => ({
-        ...action,
-        createdAt,
-      })),
-    },
-  };
-}
-
-function getReferencedValue(values: ActionUpdate, reference: FieldReference) {
-  return getMixedPath(values, flattenFieldReference(reference).join("."));
-}
-
-/** Generates the review page values of an action, for example REGISTER. */
-function generateAnnotation(
-  { eventConfig, conditionalContext }: ConfigurationVersion,
-  actionType: DeclarationActionType,
-  declaration: ActionUpdate,
-  declaredAt: Date,
-  hierarchy: HierarchyPicker,
-): ActionUpdate {
-  const fields = getActionReviewFields(eventConfig, actionType);
-  const annotation: ActionUpdate = {};
-
-  fillFields(fields, annotation, {
-    eventDate: declaredAt,
-    hierarchy,
-    getValue: (reference) =>
-      getReferencedValue({ ...declaration, ...annotation }, reference),
-  });
-
-  return (
-    omitHiddenFields(
-      fields,
-      { declaration, annotation },
-      withDeclarationDate(conditionalContext, declaredAt),
-    ).annotation ?? {}
-  );
-}
-
-function generateDeclaration(
-  { eventConfig, conditionalContext }: ConfigurationVersion,
-  declaredAt: Date,
-  hierarchy: HierarchyPicker,
-): ActionUpdate {
-  const values: ActionUpdate = {};
-
-  fillFields(getDeclarationFields(eventConfig), values, {
-    eventDate: new Date(
-      declaredAt.getTime() -
-        Math.random() * MAX_DAYS_FROM_EVENT_TO_DECLARATION * DAY_MS,
-    ),
-    // A config can also date the event by an action, for example DECLARE.
-    eventDateFieldId:
-      eventConfig.dateOfEvent && isFieldReference(eventConfig.dateOfEvent)
-        ? eventConfig.dateOfEvent.$$field
-        : undefined,
-    hierarchy,
-    getValue: (reference) => getReferencedValue(values, reference),
-  });
-
-  // The events service removes the values of hidden fields, so a stored
-  // declaration has no such values.
-  return (
-    omitHiddenPaginatedFields(
-      getDeclaration(eventConfig),
-      { declaration: values },
-      withDeclarationDate(conditionalContext, declaredAt),
-    ).declaration ?? {}
   );
 }
 
@@ -809,6 +466,7 @@ async function main() {
     SetAdministrativeAreaPayload.array().parse(administrativeAreaRows),
     locations,
   );
+  const storeFiles = createFileStore();
 
   const { rows: userRows } = await pool.query<DbUser>(
     "SELECT id, role FROM app.users WHERE status = $1",
@@ -847,11 +505,12 @@ async function main() {
       const eventValues: string[] = [];
       const eventParams: unknown[] = [];
       const actionRows: unknown[][] = [];
+      const files: RecordFile[] = [];
 
       let paramIdx = 1;
 
       for (let i = 0; i < eventsThisBatch; i++) {
-        const eventId = randomUUID();
+        const eventId = UUID.parse(randomUUID());
         const trackingId = generateTrackingId();
         const txIdInit = `tmp-${randomUUID()}`;
         const txIdMain = randomUUID();
@@ -933,11 +592,33 @@ async function main() {
           } else {
             const actionId = randomUUID();
             const txId = spec.txGroup === "init" ? txIdInit : txIdMain;
+            const target = {
+              eventId,
+              version,
+              declaredAt: ts,
+              hierarchy,
+              state: "declared",
+            } as const;
             if (spec.hasDeclaration) {
-              declaration = generateDeclaration(version, ts, hierarchy);
+              declaration = generateDeclaration(target);
             }
+            const annotation = spec.hasAnnotation
+              ? generateAnnotation(
+                  target,
+                  DeclarationActions.parse(spec.actionType),
+                  declaration,
+                )
+              : null;
             const actionUser = pick(userRows);
             const locationId = pick(locationIds);
+
+            // The Accepted action repeats these values, so only the Requested action adds the files.
+            files.push(
+              ...[
+                ...(spec.hasDeclaration ? getFileValues(declaration) : []),
+                ...getFileValues(annotation ?? {}),
+              ].map((value) => ({ value, createdBy: actionUser.id })),
+            );
 
             const row = [
               actionId,
@@ -955,17 +636,7 @@ async function main() {
               txId,
               spec.extras?.custom_action_type ?? null,
               spec.extras?.content ? JSON.stringify(spec.extras.content) : "{}",
-              spec.hasAnnotation
-                ? JSON.stringify(
-                    generateAnnotation(
-                      version,
-                      DeclarationActions.parse(spec.actionType),
-                      declaration,
-                      ts,
-                      hierarchy,
-                    ),
-                  )
-                : null,
+              annotation ? JSON.stringify(annotation) : null,
               spec.hasDeclaration
                 ? JSON.stringify(declaration)
                 : JSON.stringify({}),
@@ -981,6 +652,9 @@ async function main() {
 
         totalActions += specs.length;
       }
+
+      // The records refer to their files, so the files are stored first.
+      await storeFiles(files);
 
       // Bulk-insert events
       await client.query(
@@ -1017,7 +691,7 @@ async function main() {
       totalEvents += eventsThisBatch;
       const total = Date.now() - start;
       console.log(
-        `✅ Batch ${batchNum}: +${eventsThisBatch} events | Total: ${totalEvents} events, ${totalActions} actions, took ${total}ms so ${Math.round(
+        `✅ Batch ${batchNum}: +${eventsThisBatch} events, ${files.length} files | Total: ${totalEvents} events, ${totalActions} actions, took ${total}ms so ${Math.round(
           total / eventsThisBatch,
         )}ms per event`,
       );

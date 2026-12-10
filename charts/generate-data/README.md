@@ -18,6 +18,11 @@ gets a random event from all the events in the configurations.
   `--namespace "opencrvs-${ENV}"`.
 - The job logs in as the seeded user `r.flnrtzbz`, with the password `test`
   and the code `000000`.
+- The job stores the files of the records in the bucket of the documents
+  service. It reads the credentials from the secret that the documents service
+  reads, `s3-opencrvs-users` by default. Set `s3.endpoint` to the object store
+  of the environment, e.g.
+  `http://rustfs-0.rustfs.opencrvs-deps-perftest.svc.cluster.local:3535`.
 
 # Values
 

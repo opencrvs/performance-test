@@ -33,9 +33,15 @@ import {
   declareEvent,
   findUser,
   registerEvent,
-  searchByTrackingId
+  searchByTrackingId,
+  uploadFiles
 } from '../src/client'
-import { generateDeclaration } from '../src/data'
+import {
+  generateRecord,
+  loadEventSetup,
+  pickEventType,
+  type EventSetup
+} from '../src/events'
 import { productionThresholds } from '../src/thresholds'
 
 // ─── VU counts ────────────────────────────────────────────────────────────────
@@ -81,33 +87,38 @@ export const options: Options = {
   }
 }
 
+export const setup = loadEventSetup
+
 // ─── Workflow ─────────────────────────────────────────────────────────────────
 
-function runWorkflow(highLatency: boolean): void {
+function runWorkflow(setup: EventSetup, highLatency: boolean): void {
   const { token, userId } = getSession()
+  const eventType = pickEventType(setup)
 
   const networkDelay = () => {
     if (highLatency) sleep(Math.random() * 0.3 + 0.2)
   }
 
-  const event = createEvent(token)
+  const event = createEvent(token, eventType)
   check(event, { 'event created: has id': (e) => Boolean(e?.id) })
   if (!event?.id) return
+  const record = generateRecord(setup, event)
   networkDelay()
 
-  const declaration = generateDeclaration()
-  declareEvent(token, event.id, declaration)
+  uploadFiles(token, record.declaration, record.declareAnnotation)
+  declareEvent(token, event.id, record.declaration, record.declareAnnotation)
   networkDelay()
   sleep(1.5)
 
-  const result = searchByTrackingId(token, event.trackingId)
+  const result = searchByTrackingId(token, eventType, event.trackingId)
   check(result, { 'search: event found': (r) => (r?.total ?? 0) > 0 })
   networkDelay()
 
   assignEvent(token, event.id, userId)
   networkDelay()
 
-  registerEvent(token, event.id, declaration)
+  uploadFiles(token, record.registerAnnotation)
+  registerEvent(token, event.id, record.declaration, record.registerAnnotation)
 
   // Think time: randomised 115–175 s so total iteration ≈ 2–3 min.
   // At 50 VUs × 1 iter per ~2.5 min → ~20 events/min ≈ the 21/min target.
@@ -116,12 +127,12 @@ function runWorkflow(highLatency: boolean): void {
 
 // ─── Exec functions ───────────────────────────────────────────────────────────
 
-export function normalVU(): void {
-  runWorkflow(false)
+export function normalVU(setup: EventSetup): void {
+  runWorkflow(setup, false)
 }
 
-export function highLatencyVU(): void {
-  runWorkflow(true)
+export function highLatencyVU(setup: EventSetup): void {
+  runWorkflow(setup, true)
 }
 
 export function userLookupVU(): void {
