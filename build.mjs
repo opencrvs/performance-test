@@ -2,26 +2,33 @@ import esbuild from "esbuild";
 import { readdir, readFile } from "fs/promises";
 
 /**
- * Changes the BigInt literals of faker, e.g. `0n`, to calls, e.g. `BigInt(0)`.
- * The k6 of the image cannot parse BigInt literals.
- * Only faker.number.bigInt() has them, and the tests do not call it.
+ * Changes the syntax of dependencies that the k6 of the image cannot read.
+ * Each rewrite keeps the behaviour of the code.
  */
-const fakerBigIntLiterals = {
-  name: "faker-bigint-literals",
+const k6Rewrites = [
+  {
+    // faker.number.bigInt() has BigInt literals, e.g. `0n`. The tests do not call it.
+    filter: /[\\/]@faker-js[\\/]faker[\\/]dist[\\/].*\.js$/,
+    from: /(?<![\w$."])(\d+)n(?![\w$])/g,
+    to: "BigInt($1)",
+  },
+  {
+    // The `url` format has `\u{00a1}` in a regex. `¡` is the same character.
+    filter: /[\\/]ajv-formats[\\/]dist[\\/]formats\.js$/,
+    from: /\\u\{([0-9a-fA-F]{4})\}/g,
+    to: "\\u$1",
+  },
+];
+
+const k6Compatibility = {
+  name: "k6-compatibility",
   setup(build) {
-    build.onLoad(
-      { filter: /[\\/]@faker-js[\\/]faker[\\/]dist[\\/].*\.js$/ },
-      async ({ path }) => {
-        const contents = await readFile(path, "utf8");
-        return {
-          contents: contents.replace(
-            /(?<![\w$."])(\d+)n(?![\w$])/g,
-            "BigInt($1)",
-          ),
-          loader: "js",
-        };
-      },
-    );
+    for (const { filter, from, to } of k6Rewrites) {
+      build.onLoad({ filter }, async ({ path }) => ({
+        contents: (await readFile(path, "utf8")).replace(from, to),
+        loader: "js",
+      }));
+    }
   },
 };
 
@@ -44,7 +51,7 @@ await esbuild.build({
   format: "cjs",
   // The k6 of the image parses the script with an old Babel, which does not support "?." and "??".
   target: "es2015",
-  plugins: [fakerBigIntLiterals],
+  plugins: [k6Compatibility],
   // k6 has no Intl.
   inject: ["src/intl.ts"],
   outdir: "dist",
