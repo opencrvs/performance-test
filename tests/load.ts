@@ -160,6 +160,9 @@ function rateStages(weight: number) {
 
 // ─── Options ──────────────────────────────────────────────────────────────────
 
+/** k6 adds these tags to the requests of the scenarios, but not to the requests of setup(). */
+const SCENARIO_TAGS = { phase: "load" };
+
 export const options: Options = {
   scenarios: {
     registrar: {
@@ -169,6 +172,7 @@ export const options: Options = {
       preAllocatedVUs: Math.round(MAX_VUS * 0.45),
       maxVUs: Math.round(MAX_VUS * 0.5),
       exec: "registrarVU",
+      tags: SCENARIO_TAGS,
     },
     searcher: {
       executor: "ramping-arrival-rate",
@@ -177,6 +181,7 @@ export const options: Options = {
       preAllocatedVUs: Math.round(MAX_VUS * 0.15),
       maxVUs: Math.round(MAX_VUS * 0.2),
       exec: "searcherVU",
+      tags: SCENARIO_TAGS,
     },
     reader: {
       executor: "ramping-arrival-rate",
@@ -185,12 +190,14 @@ export const options: Options = {
       preAllocatedVUs: Math.round(MAX_VUS * 0.25),
       maxVUs: Math.round(MAX_VUS * 0.3),
       exec: "readerVU",
+      tags: SCENARIO_TAGS,
     },
   },
 
   thresholds: {
     ...productionThresholds,
-    http_req_duration: [
+    // Only the requests of the scenarios. The requests of setup() are slow and must not stop the test.
+    "http_req_duration{phase:load}": [
       { threshold: "p(95)<2000", abortOnFail: true, delayAbortEval: "30s" },
     ],
     'http_req_duration{name:"workqueue.count"}': ["p(95)<3000"],
@@ -233,16 +240,12 @@ export function registrarVU(setup: EventSetup): void {
     ctx.token,
     event.id,
     record.declaration,
-    record.declareAnnotation
+    record.declareAnnotation,
   );
   think(5, 15);
 
   // Step 3: Search by tracking ID
-  const result = searchByTrackingId(
-    ctx.token,
-    eventType,
-    event.trackingId
-  );
+  const result = searchByTrackingId(ctx.token, eventType, event.trackingId);
   check(result, { "registrar: search found": (r) => (r?.total ?? 0) > 0 });
   think(10, 30);
 
@@ -256,7 +259,7 @@ export function registrarVU(setup: EventSetup): void {
     ctx.token,
     event.id,
     record.declaration,
-    record.registerAnnotation
+    record.registerAnnotation,
   );
 
   // Phase 3: Back on workqueue before next case (30–90 s)
@@ -266,7 +269,7 @@ export function registrarVU(setup: EventSetup): void {
 /** Searches a first name in a random event type. Returns `null` when the form of the event has no name field. */
 function searchByRandomName(
   ctx: VUContext,
-  setup: EventSetup
+  setup: EventSetup,
 ): SearchResult | null {
   const search = generateNameSearch(setup);
 
