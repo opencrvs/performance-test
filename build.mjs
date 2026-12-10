@@ -1,5 +1,29 @@
 import esbuild from "esbuild";
-import { readdir } from "fs/promises";
+import { readdir, readFile } from "fs/promises";
+
+/**
+ * Changes the BigInt literals of faker, e.g. `0n`, to calls, e.g. `BigInt(0)`.
+ * The k6 of the image cannot parse BigInt literals.
+ * Only faker.number.bigInt() has them, and the tests do not call it.
+ */
+const fakerBigIntLiterals = {
+  name: "faker-bigint-literals",
+  setup(build) {
+    build.onLoad(
+      { filter: /[\\/]@faker-js[\\/]faker[\\/]dist[\\/].*\.js$/ },
+      async ({ path }) => {
+        const contents = await readFile(path, "utf8");
+        return {
+          contents: contents.replace(
+            /(?<![\w$."])(\d+)n(?![\w$])/g,
+            "BigInt($1)",
+          ),
+          loader: "js",
+        };
+      },
+    );
+  },
+};
 
 // Usage: node build.mjs [testName...]
 //   node build.mjs          → builds all tests/*.ts
@@ -18,8 +42,9 @@ await esbuild.build({
   bundle: true,
   platform: "browser",
   format: "cjs",
-  // faker uses BigInt.
-  target: "es2020",
+  // The k6 of the image parses the script with an old Babel, which does not support "?." and "??".
+  target: "es2015",
+  plugins: [fakerBigIntLiterals],
   // k6 has no Intl.
   inject: ["src/intl.ts"],
   outdir: "dist",
