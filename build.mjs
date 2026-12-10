@@ -52,8 +52,8 @@ await esbuild.build({
   // The k6 of the image parses the script with an old Babel, which does not support "?." and "??".
   target: "es2015",
   plugins: [k6Compatibility],
-  // k6 has no Intl.
-  inject: ["src/intl.ts"],
+  // k6 has no Intl and no BigInt.
+  inject: ["src/intl.ts", "src/bigint.ts"],
   outdir: "dist",
   // k6 built-in modules must stay external — not bundled
   external: ["k6", "k6/*", "https://jslib.k6.io/*"],
