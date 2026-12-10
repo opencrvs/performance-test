@@ -2,7 +2,11 @@ import http from "k6/http";
 import { check } from "k6";
 import { randomBytes } from "k6/crypto";
 import { config } from "./config";
-import type { ActionUpdate, UUID } from "@opencrvs/toolkit/events";
+import type {
+  ActionUpdate,
+  UUID,
+  VersionedEventConfig,
+} from "@opencrvs/toolkit/events";
 import {
   type AreaRef,
   getFileValues,
@@ -113,9 +117,14 @@ export function findUser(token: string, userId: string): unknown {
   return unwrap<unknown>(res);
 }
 
-/** Returns each event configuration with all of its versions. The caller parses them. */
-export function getEventConfigurations(token: string): unknown[] | null {
-  return unwrap<unknown[]>(query(token, "event.config.get"));
+/**
+ * Returns each event configuration with all of its versions.
+ * The events service parses the configurations before it sends them, so they have all of their default values.
+ */
+export function getEventConfigurations(
+  token: string,
+): VersionedEventConfig[] | null {
+  return unwrap<VersionedEventConfig[]>(query(token, "event.config.get"));
 }
 
 export function listLocations(token: string): LocationRef[] | null {

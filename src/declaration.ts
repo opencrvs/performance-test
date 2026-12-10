@@ -6,26 +6,30 @@
  * So this module takes them as arguments and does no I/O.
  *
  * NOTE: The module runs in Node and in k6. Do not import anything that needs Node.
+ * Import only types from the toolkit. Each k6 VU loads the bundle, and the toolkit is large. See `src/commons/`.
  */
 
-import { faker } from "@faker-js/faker/locale/en";
-import {
-  ActionFormConditionalContext,
-  ActionType,
+import * as fake from "./commons/fake";
+import type {
   ActionUpdate,
-  AddressType,
   DeclarationActionType,
   DocumentPath,
   EventConfig,
   FieldConfig,
   FieldReference,
-  FieldType,
   FieldUpdateValue,
   FileFieldValue,
   FileFieldWithOptionValue,
+  UUID,
+  VersionedEventConfig,
+} from "@opencrvs/toolkit/events";
+import {
+  type FormContext,
+  omitHiddenFields,
+  omitHiddenPaginatedFields,
+} from "./commons/conditionals";
+import {
   flattenFieldReference,
-  generateEmptyTestConditionalContext,
-  generateEventDocument,
   getActionReviewFields,
   getDeclaration,
   getDeclarationFields,
@@ -33,24 +37,20 @@ import {
   isFieldReference,
   isFileFieldValue,
   isFileFieldWithOptionValue,
-  LocationTypeV1,
-  omitHiddenFields,
-  omitHiddenPaginatedFields,
   toEventConfig,
-  UUID,
-  VersionedEventConfig,
-} from "@opencrvs/toolkit/events";
+} from "./commons/form";
 
-function pick<T>(items: T[]): T {
-  return items[Math.floor(Math.random() * items.length)];
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isUUID(value: unknown): value is UUID {
+  return typeof value === "string" && UUID_PATTERN.test(value);
 }
 
-/** One version of an event configuration, with a conditional context for its forms. */
+/** One version of an event configuration. */
 export type ConfigurationVersion = {
   versionId: string;
   eventConfig: EventConfig;
-  /** The record in it has a CREATE and a DECLARE action. See `contextFor`. */
-  conditionalContext: ActionFormConditionalContext;
 };
 
 /** Returns the version that is in effect on a date. */
@@ -97,19 +97,9 @@ export function createVersionResolver(
       return cached;
     }
 
-    const eventConfig = toEventConfig(configuration, version);
     const resolved = {
       versionId: version.id,
-      eventConfig,
-      conditionalContext: {
-        ...generateEmptyTestConditionalContext(eventConfig),
-        eventDocument: generateEventDocument({
-          configuration: eventConfig,
-          actions: [ActionType.CREATE, ActionType.DECLARE].map((type) => ({
-            type,
-          })),
-        }),
-      },
+      eventConfig: toEventConfig(configuration, version),
     };
     versionsById.set(version.id, resolved);
 
@@ -162,11 +152,11 @@ export function createHierarchyPicker(
         );
       }
 
-      return pick(matches).id;
+      return fake.pick(matches).id;
     },
-    pickTopLevelArea: () => pick(childAreaIds.get(null) ?? []),
-    pickChildArea: (parentId) => pick(childAreaIds.get(parentId) ?? []),
-    pickLeafArea: () => pick(leafAreaIds),
+    pickTopLevelArea: () => fake.pick(childAreaIds.get(null) ?? []),
+    pickChildArea: (parentId) => fake.pick(childAreaIds.get(parentId) ?? []),
+    pickLeafArea: () => fake.pick(leafAreaIds),
   };
 }
 
@@ -203,9 +193,7 @@ function sampleFileValue(eventId: UUID, sample: SampleFile): FileFieldValue {
 
   return {
     // The same path as the documents service gives to an upload with the transaction id as the file id.
-    path: DocumentPath.parse(
-      `events/${eventId}/${faker.string.uuid()}.${extension}`,
-    ),
+    path: `events/${eventId}/${fake.uuid()}.${extension}` as DocumentPath,
     originalFilename: sample.filename,
     type: sample.type,
   };
@@ -268,13 +256,13 @@ function generateFieldValue(
   }: FieldValueContext,
 ): FieldUpdateValue | undefined {
   switch (field.type) {
-    case FieldType.FILE: {
+    case "FILE": {
       const samples = acceptedDocuments(field.configuration?.acceptedFileTypes);
       return getsFile(field) && samples.length > 0
-        ? sampleFileValue(eventId, pick(samples))
+        ? sampleFileValue(eventId, fake.pick(samples))
         : undefined;
     }
-    case FieldType.FILE_WITH_OPTIONS: {
+    case "FILE_WITH_OPTIONS": {
       const samples = acceptedDocuments(field.configuration?.acceptedFileTypes);
       if (
         !getsFile(field) ||
@@ -286,26 +274,23 @@ function generateFieldValue(
 
       const value: FileFieldWithOptionValue = [
         {
-          ...sampleFileValue(eventId, pick(samples)),
-          option: pick(field.options).value,
+          ...sampleFileValue(eventId, fake.pick(samples)),
+          option: fake.pick(field.options).value,
         },
       ];
       return value;
     }
-    case FieldType.SIGNATURE:
+    case "SIGNATURE":
       return getsFile(field)
         ? sampleFileValue(eventId, SAMPLE_SIGNATURE)
         : undefined;
-    case FieldType.NAME:
+    case "NAME":
       return {
-        firstname: faker.person.firstName(),
-        middlename:
-          faker.helpers.maybe(() => faker.person.middleName(), {
-            probability: 0.3,
-          }) ?? "",
-        surname: faker.person.lastName(),
+        firstname: fake.firstName(),
+        middlename: fake.chance(0.3) ? fake.middleName() : "",
+        surname: fake.lastName(),
       };
-    case FieldType.DATE: {
+    case "DATE": {
       if (field.id === eventDateFieldId) {
         return eventDate.toISOString().slice(0, 10);
       }
@@ -317,76 +302,72 @@ function generateFieldValue(
       const earliest = new Date(eventDate);
       earliest.setFullYear(eventDate.getFullYear() - MAX_AGE_AT_EVENT_YEARS);
 
-      return faker.date
-        .between({ from: earliest, to: latest })
-        .toISOString()
-        .slice(0, 10);
+      return fake.dateBetween(earliest, latest).toISOString().slice(0, 10);
     }
-    case FieldType.AGE:
+    case "AGE":
       return {
-        age: faker.number.int({ min: 18, max: 70 }),
+        age: fake.int(18, 70),
         asOfDateRef: field.configuration?.asOfDate?.$$field,
       };
-    case FieldType.TIME:
-      return faker.date.anytime().toISOString().slice(11, 16);
-    case FieldType.EMAIL:
-      return faker.internet.email().toLowerCase();
-    case FieldType.PHONE:
+    case "TIME":
+      return fake.time();
+    case "EMAIL":
+      return fake.email();
+    case "PHONE":
       // A phone number has 10 digits and starts with 07 or 09.
-      return `0${pick([7, 9])}${faker.string.numeric(8)}`;
-    case FieldType.ID:
-      return faker.string.numeric({ length: 10, allowLeadingZeros: false });
-    case FieldType.SELECT:
-    case FieldType.RADIO_GROUP:
-      return field.options.length > 0 ? pick(field.options).value : undefined;
-    case FieldType.CHECKBOX:
-      return faker.datatype.boolean({ probability: 0.2 });
-    case FieldType.COUNTRY:
-      return field.defaultValue ?? faker.location.countryCode("alpha-3");
-    case FieldType.TEXT:
-      return faker.word.noun();
-    case FieldType.TEXTAREA:
-      return faker.lorem.sentence();
-    case FieldType.NUMBER:
-      return faker.number.int({ min: 1, max: 5 });
-    case FieldType.NUMBER_WITH_UNIT:
+      return `0${fake.pick([7, 9])}${fake.digits(8)}`;
+    case "ID":
+      // An ID does not start with 0.
+      return `${fake.int(1, 9)}${fake.digits(9)}`;
+    case "SELECT":
+    case "RADIO_GROUP":
+      return field.options.length > 0 ? fake.pick(field.options).value : undefined;
+    case "CHECKBOX":
+      return fake.chance(0.2);
+    case "COUNTRY":
+      return field.defaultValue ?? fake.countryCode();
+    case "TEXT":
+      return fake.noun();
+    case "TEXTAREA":
+      return fake.sentence();
+    case "NUMBER":
+      return fake.int(1, 5);
+    case "NUMBER_WITH_UNIT":
       return field.options.length > 0
         ? {
-            numericValue: faker.number.int({ min: 1, max: 72 }),
-            unit: pick(field.options).value,
+            numericValue: fake.int(1, 72),
+            unit: fake.pick(field.options).value,
           }
         : undefined;
-    case FieldType.LOCATION:
+    case "LOCATION":
       return hierarchy.pickLocation(field.configuration?.locationTypes ?? []);
-    case FieldType.FACILITY:
-      return hierarchy.pickLocation([LocationTypeV1.enum.HEALTH_FACILITY]);
-    case FieldType.OFFICE:
-      return hierarchy.pickLocation([LocationTypeV1.enum.CRVS_OFFICE]);
-    case FieldType.ADMINISTRATIVE_AREA: {
+    case "FACILITY":
+      return hierarchy.pickLocation(["HEALTH_FACILITY"]);
+    case "OFFICE":
+      return hierarchy.pickLocation(["CRVS_OFFICE"]);
+    case "ADMINISTRATIVE_AREA": {
       const partOf = field.configuration?.partOf;
       if (!partOf) {
         return hierarchy.pickTopLevelArea();
       }
 
-      const parentId = UUID.safeParse(getValue(partOf));
-      return parentId.success
-        ? hierarchy.pickChildArea(parentId.data)
-        : undefined;
+      const parentId = getValue(partOf);
+      return isUUID(parentId) ? hierarchy.pickChildArea(parentId) : undefined;
     }
-    case FieldType.ADDRESS:
+    case "ADDRESS":
       // A domestic address keeps the record in the administrative hierarchy.
       // The default value of an address field gives the home country.
       return {
         country:
           field.defaultValue && "country" in field.defaultValue
             ? field.defaultValue.country
-            : faker.location.countryCode("alpha-3"),
-        addressType: AddressType.DOMESTIC,
+            : fake.countryCode(),
+        addressType: "DOMESTIC",
         administrativeArea: hierarchy.pickLeafArea(),
         streetLevelDetails: Object.fromEntries(
           (field.configuration?.streetAddressForm ?? []).map(({ id }) => [
             id,
-            faker.location.street(),
+            fake.street(),
           ]),
         ),
       };
@@ -404,7 +385,7 @@ function fillFields(
   context: FieldValueContext,
 ): void {
   for (const field of fields) {
-    if (field.type === FieldType.FIELD_GROUP) {
+    if (field.type === "FIELD_GROUP") {
       const group: ActionUpdate = {};
       values[field.id] = group;
       fillFields(field.fields, group, context);
@@ -445,25 +426,14 @@ export type DeclarationTarget = {
   state: RecordState;
 };
 
-/** Returns the conditional context of the record, with its actions on the declaration date. */
-function contextFor({
-  version,
-  declaredAt,
-  state,
-}: DeclarationTarget): ActionFormConditionalContext {
-  const { conditionalContext } = version;
+/** Returns the record that the conditionals read, with its actions on the declaration date. */
+function contextFor({ declaredAt, state }: DeclarationTarget): FormContext {
   const createdAt = declaredAt.toISOString();
+  const types = state === "declared" ? ["CREATE", "DECLARE"] : ["CREATE"];
 
   return {
-    ...conditionalContext,
-    eventDocument: {
-      ...conditionalContext.eventDocument,
-      actions: conditionalContext.eventDocument.actions
-        .filter(
-          ({ type }) => state === "declared" || type !== ActionType.DECLARE,
-        )
-        .map((action) => ({ ...action, createdAt })),
-    },
+    actions: types.map((type) => ({ type, status: "Accepted", createdAt })),
+    status: state === "declared" ? "DECLARED" : "CREATED",
   };
 }
 

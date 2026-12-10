@@ -11,15 +11,13 @@
  *   annual volumes in the README. The other event types get no records. If no id matches, all event types get the same share.
  */
 
-import { faker } from "@faker-js/faker/locale/en";
-import {
-  ActionType,
+import { firstName } from "./commons/fake";
+import type {
   ActionUpdate,
-  FieldType,
-  getDeclarationFields,
   UUID,
   VersionedEventConfig,
 } from "@opencrvs/toolkit/events";
+import { getDeclarationFields } from "./commons/form";
 import {
   AreaRef,
   createHierarchyPicker,
@@ -133,7 +131,7 @@ function readmeWeights(eventTypes: string[]): EventWeights {
 
   return Object.values(weights).some((weight) => weight > 0)
     ? weights
-    : Object.fromEntries(eventTypes.map((id) => [id, 1]));
+    : equalWeights(eventTypes);
 }
 
 function logEventMix(weights: EventWeights): void {
@@ -145,11 +143,18 @@ function logEventMix(weights: EventWeights): void {
   console.log(`Event mix: ${shares.join(", ")}`);
 }
 
+/** Gives each event type the same share of the records. */
+function equalWeights(eventTypes: string[]): EventWeights {
+  return Object.fromEntries(eventTypes.map((id) => [id, 1]));
+}
+
 /**
  * Use it as the `setup()` of a test: `export const setup = loadEventSetup`.
  * Its result is the `setup` argument of the functions below.
+ *
+ * @param mix the weights without EVENT_WEIGHTS. `readme` follows the volumes in the README. `equal` gives all event types records.
  */
-export function loadEventSetup(): EventSetup {
+export function loadEventSetup(mix: "readme" | "equal" = "readme"): EventSetup {
   const { token } = authenticate(
     config.gatewayUrl,
     config.username,
@@ -167,7 +172,9 @@ export function loadEventSetup(): EventSetup {
   const eventTypes = configurations.map(({ id }) => id);
   const weights = __ENV.EVENT_WEIGHTS
     ? parseWeights(__ENV.EVENT_WEIGHTS, eventTypes)
-    : readmeWeights(eventTypes);
+    : mix === "equal"
+      ? equalWeights(eventTypes)
+      : readmeWeights(eventTypes);
   logEventMix(weights);
 
   return {
@@ -264,14 +271,10 @@ export function generateRecord(
 
   return {
     declaration,
-    declareAnnotation: generateAnnotation(
-      target,
-      ActionType.DECLARE,
-      declaration,
-    ),
+    declareAnnotation: generateAnnotation(target, "DECLARE", declaration),
     registerAnnotation: generateAnnotation(
       { ...target, state: "declared" },
-      ActionType.REGISTER,
+      "REGISTER",
       declaration,
     ),
   };
@@ -291,13 +294,13 @@ export function generateNameSearch(setup: EventSetup): NameSearch | undefined {
   const { eventType, resolveVersion } = pickEvent(getState(setup));
   const { eventConfig } = resolveVersion(new Date());
   const nameField = getDeclarationFields(eventConfig).find(
-    ({ type }) => type === FieldType.NAME,
+    ({ type }) => type === "NAME",
   );
 
   return nameField
     ? {
         eventType,
-        name: { fieldId: nameField.id, term: faker.person.firstName() },
+        name: { fieldId: nameField.id, term: firstName() },
       }
     : undefined;
 }
