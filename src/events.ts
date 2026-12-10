@@ -74,10 +74,9 @@ function sample<T>(items: T[], size: number): T[] {
 function sampleLocations(locations: LocationRef[]): LocationRef[] {
   const byType = new Map<string | null, LocationRef[]>();
   for (const location of locations) {
-    byType.set(location.locationType, [
-      ...(byType.get(location.locationType) ?? []),
-      location,
-    ]);
+    const group = byType.get(location.locationType) ?? [];
+    group.push(location);
+    byType.set(location.locationType, group);
   }
 
   return [...byType.values()].flatMap((group) =>

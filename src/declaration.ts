@@ -132,7 +132,9 @@ export function createHierarchyPicker(
 ): HierarchyPicker {
   const childAreaIds = new Map<UUID | null, UUID[]>();
   for (const { id, parentId } of administrativeAreas) {
-    childAreaIds.set(parentId, [...(childAreaIds.get(parentId) ?? []), id]);
+    const siblingIds = childAreaIds.get(parentId) ?? [];
+    siblingIds.push(id);
+    childAreaIds.set(parentId, siblingIds);
   }
 
   const leafAreaIds = administrativeAreas
@@ -321,7 +323,9 @@ function generateFieldValue(
       return `${fake.int(1, 9)}${fake.digits(9)}`;
     case "SELECT":
     case "RADIO_GROUP":
-      return field.options.length > 0 ? fake.pick(field.options).value : undefined;
+      return field.options.length > 0
+        ? fake.pick(field.options).value
+        : undefined;
     case "CHECKBOX":
       return fake.chance(0.2);
     case "COUNTRY":
