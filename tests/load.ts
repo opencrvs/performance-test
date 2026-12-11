@@ -160,6 +160,21 @@ function rateStages(weight: number) {
 
 // ─── Options ──────────────────────────────────────────────────────────────────
 
+/** The share of the VUs of a scenario that k6 creates before the test starts. */
+const PRE_ALLOCATED_SHARE = 0.1;
+
+/**
+ * The VUs of a scenario with the given share of MAX_VUS.
+ * k6 creates the other VUs when the arrival rate needs them, so the VUs that are not needed yet use no memory.
+ */
+function vus(share: number) {
+  const maxVUs = Math.round(MAX_VUS * share);
+  return {
+    preAllocatedVUs: Math.round(maxVUs * PRE_ALLOCATED_SHARE),
+    maxVUs,
+  };
+}
+
 /** k6 adds these tags to the requests of the scenarios, but not to the requests of setup(). */
 const SCENARIO_TAGS = { phase: "load" };
 
@@ -169,8 +184,7 @@ export const options: Options = {
       executor: "ramping-arrival-rate",
       timeUnit: "1s",
       stages: rateStages(0.5),
-      preAllocatedVUs: Math.round(MAX_VUS * 0.45),
-      maxVUs: Math.round(MAX_VUS * 0.5),
+      ...vus(0.5),
       exec: "registrarVU",
       tags: SCENARIO_TAGS,
     },
@@ -178,8 +192,7 @@ export const options: Options = {
       executor: "ramping-arrival-rate",
       timeUnit: "1s",
       stages: rateStages(0.3),
-      preAllocatedVUs: Math.round(MAX_VUS * 0.15),
-      maxVUs: Math.round(MAX_VUS * 0.2),
+      ...vus(0.2),
       exec: "searcherVU",
       tags: SCENARIO_TAGS,
     },
@@ -187,8 +200,7 @@ export const options: Options = {
       executor: "ramping-arrival-rate",
       timeUnit: "1s",
       stages: rateStages(0.2),
-      preAllocatedVUs: Math.round(MAX_VUS * 0.25),
-      maxVUs: Math.round(MAX_VUS * 0.3),
+      ...vus(0.3),
       exec: "readerVU",
       tags: SCENARIO_TAGS,
     },

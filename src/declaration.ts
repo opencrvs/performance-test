@@ -61,7 +61,7 @@ export type VersionResolver = (date: Date) => ConfigurationVersion;
  * NOTE: This is the rule of `resolveEffectiveVersion(configuration, date, "UTC")`.
  * The toolkit gets the date in a time zone with `Intl`, and k6 has no `Intl`.
  */
-function findVersionInEffect(
+export function findVersionInEffect(
   configuration: VersionedEventConfig,
   date: Date,
 ): VersionedEventConfig["versions"][number] | undefined {
