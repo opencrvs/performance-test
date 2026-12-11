@@ -231,6 +231,12 @@ const MIN_AGE_AT_EVENT_YEARS = 18;
 const MAX_AGE_AT_EVENT_YEARS = 90;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * The options that a record does not get.
+ * The country config checks each NID with MOSIP, and the test environment has no MOSIP.
+ */
+const SKIPPED_OPTIONS = ["NATIONAL_ID"];
+
 type FieldValueContext = {
   /** The record that the files belong to. */
   eventId: UUID;
@@ -322,10 +328,13 @@ function generateFieldValue(
       // An ID does not start with 0.
       return `${fake.int(1, 9)}${fake.digits(9)}`;
     case "SELECT":
-    case "RADIO_GROUP":
-      return field.options.length > 0
-        ? fake.pick(field.options).value
-        : undefined;
+    case "RADIO_GROUP": {
+      const options = field.options.filter(
+        ({ value }) => !SKIPPED_OPTIONS.includes(value),
+      );
+
+      return options.length > 0 ? fake.pick(options).value : undefined;
+    }
     case "CHECKBOX":
       return fake.chance(0.2);
     case "COUNTRY":

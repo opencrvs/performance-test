@@ -329,8 +329,8 @@ export const LOREM_WORDS = (
   "vulgaris,vulnus"
 ).split(",");
 
-/** Domains of email addresses. */
-export const EMAIL_DOMAINS = "opencrvs.org,example.org".split(",");
+/** Domains of email addresses. Testland does not send an email to an address that ends with `@example.com`. */
+export const EMAIL_DOMAINS = ["example.com"];
 
 /** ISO 3166-1 alpha-3 country codes. */
 export const COUNTRY_CODES = "FAR".split(",");
