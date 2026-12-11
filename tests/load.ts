@@ -27,7 +27,7 @@
  *
  *   searcher   Polls workqueue → performs searches → views record → polls again.
  *
- *   reader     Polls workqueue → searches "John" → views a record → polls again.
+ *   reader     Polls workqueue → searches a name → views a record → polls again.
  *
  * ── Three user personas ──────────────────────────────────────────────────────
  *
@@ -56,10 +56,18 @@ import {
   registerEvent,
   searchByName,
   searchByTrackingId,
+  type SearchResult,
+  uploadFiles,
   workqueueCount,
   workqueueSearch,
 } from "../src/client";
-import { generateDeclaration } from "../src/data";
+import {
+  generateNameSearch,
+  generateRecord,
+  loadEventSetup,
+  pickEventType,
+  type EventSetup,
+} from "../src/events";
 import { productionThresholds } from "../src/thresholds";
 import baseline from "./load.baseline.json";
 
@@ -152,43 +160,64 @@ function rateStages(weight: number) {
 
 // ─── Options ──────────────────────────────────────────────────────────────────
 
+/** The share of the VUs of a scenario that k6 creates before the test starts. */
+const PRE_ALLOCATED_SHARE = 0.1;
+
+/**
+ * The VUs of a scenario with the given share of MAX_VUS.
+ * k6 creates the other VUs when the arrival rate needs them, so the VUs that are not needed yet use no memory.
+ */
+function vus(share: number) {
+  const maxVUs = Math.round(MAX_VUS * share);
+  return {
+    preAllocatedVUs: Math.round(maxVUs * PRE_ALLOCATED_SHARE),
+    maxVUs,
+  };
+}
+
+/** k6 adds these tags to the requests of the scenarios, but not to the requests of setup(). */
+const SCENARIO_TAGS = { phase: "load" };
+
 export const options: Options = {
   scenarios: {
     registrar: {
       executor: "ramping-arrival-rate",
       timeUnit: "1s",
       stages: rateStages(0.5),
-      preAllocatedVUs: Math.round(MAX_VUS * 0.45),
-      maxVUs: Math.round(MAX_VUS * 0.5),
+      ...vus(0.5),
       exec: "registrarVU",
+      tags: SCENARIO_TAGS,
     },
     searcher: {
       executor: "ramping-arrival-rate",
       timeUnit: "1s",
       stages: rateStages(0.3),
-      preAllocatedVUs: Math.round(MAX_VUS * 0.15),
-      maxVUs: Math.round(MAX_VUS * 0.2),
+      ...vus(0.2),
       exec: "searcherVU",
+      tags: SCENARIO_TAGS,
     },
     reader: {
       executor: "ramping-arrival-rate",
       timeUnit: "1s",
       stages: rateStages(0.2),
-      preAllocatedVUs: Math.round(MAX_VUS * 0.25),
-      maxVUs: Math.round(MAX_VUS * 0.3),
+      ...vus(0.3),
       exec: "readerVU",
+      tags: SCENARIO_TAGS,
     },
   },
 
   thresholds: {
     ...productionThresholds,
-    http_req_duration: [
+    // Only the requests of the scenarios. The requests of setup() are slow and must not stop the test.
+    "http_req_duration{phase:load}": [
       { threshold: "p(95)<2000", abortOnFail: true, delayAbortEval: "30s" },
     ],
     'http_req_duration{name:"workqueue.count"}': ["p(95)<3000"],
     'http_req_duration{name:"workqueue.search"}': ["p(95)<3000"],
   },
 };
+
+export const setup = loadEventSetup;
 
 // ─── Persona workflows ───────────────────────────────────────────────────────
 
@@ -198,9 +227,10 @@ export const options: Options = {
  * Timeline:
  *   [workqueue 30-60s] → [create+declare 60-120s] → [search+assign+register 20-50s] → [workqueue 30-90s]
  */
-export function registrarVU(): void {
+export function registrarVU(setup: EventSetup): void {
   const ctx = getVUContext();
   if (!ctx) return;
+  const eventType = pickEventType(setup);
 
   // Phase 1: Browsing the workqueue (30–60 s)
   stayOnWorkqueue(ctx, 30 + Math.random() * 30);
@@ -208,20 +238,26 @@ export function registrarVU(): void {
   // Phase 2: Inside the registration form — no polling
 
   // Step 1: Create event
-  const event = createEvent(ctx.token);
+  const event = createEvent(ctx.token, eventType);
   check(event, { "registrar: event created": (e) => Boolean(e?.id) });
   if (!event?.id) return;
+  const record = generateRecord(setup, event);
 
-  // Filling in the declaration (60–120 s)
+  // Filling in the declaration (60–120 s). The client uploads each attachment when the user adds it.
   think(60, 120);
+  uploadFiles(ctx.token, record.declaration, record.declareAnnotation);
 
   // Step 2: Declare
-  const declaration = generateDeclaration();
-  declareEvent(ctx.token, event.id, declaration);
+  declareEvent(
+    ctx.token,
+    event.id,
+    record.declaration,
+    record.declareAnnotation,
+  );
   think(5, 15);
 
   // Step 3: Search by tracking ID
-  const result = searchByTrackingId(ctx.token, event.trackingId);
+  const result = searchByTrackingId(ctx.token, eventType, event.trackingId);
   check(result, { "registrar: search found": (r) => (r?.total ?? 0) > 0 });
   think(10, 30);
 
@@ -229,20 +265,36 @@ export function registrarVU(): void {
   assignEvent(ctx.token, event.id, ctx.userId);
   think(5, 10);
 
-  // Step 5: Register
-  registerEvent(ctx.token, event.id, declaration);
+  // Step 5: Register. The registrar signs before the registration.
+  uploadFiles(ctx.token, record.registerAnnotation);
+  registerEvent(
+    ctx.token,
+    event.id,
+    record.declaration,
+    record.registerAnnotation,
+  );
 
   // Phase 3: Back on workqueue before next case (30–90 s)
   stayOnWorkqueue(ctx, 30 + Math.random() * 60);
+}
+
+/** Searches a first name in a random event type. Returns `null` when the form of the event has no name field. */
+function searchByRandomName(
+  ctx: VUContext,
+  setup: EventSetup,
+): SearchResult | null {
+  const search = generateNameSearch(setup);
+
+  return search ? searchByName(ctx.token, search.eventType, search.name) : null;
 }
 
 /**
  * Searcher: workqueue (polling) → search + view record → workqueue (polling).
  *
  * Timeline:
- *   [workqueue 20-40s] → [search "John" + review 20-40s] → [view record 15-30s] → [workqueue 30-60s]
+ *   [workqueue 20-40s] → [search a name + review 20-40s] → [view record 15-30s] → [workqueue 30-60s]
  */
-export function searcherVU(): void {
+export function searcherVU(setup: EventSetup): void {
   const ctx = getVUContext();
   if (!ctx) return;
 
@@ -250,7 +302,7 @@ export function searcherVU(): void {
   stayOnWorkqueue(ctx, 20 + Math.random() * 20);
 
   // Phase 2: Performs a name search — leaves workqueue view
-  const result = searchByName(ctx.token, "John");
+  const result = searchByRandomName(ctx, setup);
 
   // User scans results (20–40 s)
   think(20, 40);
@@ -269,23 +321,23 @@ export function searcherVU(): void {
 }
 
 /**
- * Reader (supervisor): workqueue (polling) → searches "John" → views a random
+ * Reader (supervisor): workqueue (polling) → searches a name → views a random
  * record → back to workqueue (polling).
  *
  * Mostly idle. The bulk of the session is workqueue polling.
  *
  * Timeline:
- *   [workqueue 120-180s] → [search "John" + review 20-40s] → [view record 30-60s] → [workqueue 180-300s]
+ *   [workqueue 120-180s] → [search a name + review 20-40s] → [view record 30-60s] → [workqueue 180-300s]
  */
-export function readerVU(): void {
+export function readerVU(setup: EventSetup): void {
   const ctx = getVUContext();
   if (!ctx) return;
 
   // Phase 1: Sitting on workqueue (120–180 s)
   stayOnWorkqueue(ctx, 120 + Math.random() * 60);
 
-  // Phase 2: Searches for "John"
-  const result = searchByName(ctx.token, "John");
+  // Phase 2: Searches for a name
+  const result = searchByRandomName(ctx, setup);
 
   // Scans results (20–40 s)
   think(20, 40);

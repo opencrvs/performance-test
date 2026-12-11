@@ -14,5 +14,7 @@ COPY --chown=node:node yarn.lock .
 
 RUN yarn install
 COPY --chown=node:node generate-data.ts .
+COPY --chown=node:node src/declaration.ts src/bucket.ts ./src/
+COPY --chown=node:node fixtures ./fixtures
 
 CMD ["yarn", "generate-data"]

@@ -18,9 +18,11 @@ RUN yarn install && yarn build
 # See reference:
 # https://grafana.com/docs/k6/latest/results-output/real-time/elasticsearch/
 # https://hub.docker.com/r/grafana/xk6/
-FROM grafana/xk6:latest AS k6-builder
+# The versions are pinned. xk6-output-elasticsearch v0.3.0 is its last release and needs k6 v0.49.0.
+# --verbose shows the error of the go command when a dependency cannot be resolved.
+FROM grafana/xk6:1.5.1 AS k6-builder
 WORKDIR /app
-RUN xk6 build --with github.com/elastic/xk6-output-elasticsearch
+RUN xk6 build v0.49.0 --verbose --with github.com/elastic/xk6-output-elasticsearch@v0.3.0
 RUN ls -la /app
 
 # Final image with k6 and test script
@@ -28,4 +30,6 @@ FROM alpine:latest
 WORKDIR /app
 COPY --from=k6-builder /app/k6 /usr/bin/k6
 COPY --from=base /app/dist /app
+# The tests read the sample files at ../fixtures, relative to the bundles.
+COPY fixtures /fixtures
 ENTRYPOINT ["/usr/bin/k6"]

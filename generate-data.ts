@@ -1,8 +1,12 @@
 /**
- * Tennis-club-membership event seeder.
+ * Event seeder.
  *
  * Inserts randomised events into app.events with varied action chains
  * into app.event_actions, directly via pg. Designed for local development only.
+ *
+ * The seeder gets the event configurations from the running OpenCRVS. Each
+ * record gets a random event, and its declaration follows the form of that
+ * event.
  *
  * Usage:
  *   yarn seed-events [--count <number>] [-n <number>]
@@ -14,11 +18,30 @@
  *   EVENTS_POSTGRES_URL  – default: postgres://events_app:app_password@localhost:5432/events
  *   BATCH_SIZE           – events per batch (default 100)
  *   SLEEP_MS             – pause between batches in ms (default 0)
+ *   S3_*                 – the bucket for the files of the records. See src/bucket.ts.
+ *
  */
 
-import { faker } from "@faker-js/faker";
 import { Pool } from "pg";
 import { randomUUID } from "crypto";
+import { z } from "zod";
+import { createClient } from "@opencrvs/toolkit/api";
+import {
+  ActionUpdate,
+  DeclarationActions,
+  SetAdministrativeAreaPayload,
+  SetLocationPayload,
+  UUID,
+  VersionedEventConfig,
+} from "@opencrvs/toolkit/events";
+import { createFileStore, RecordFile } from "./src/bucket";
+import {
+  createHierarchyPicker,
+  createVersionResolver,
+  generateAnnotation,
+  generateDeclaration,
+  getFileValues,
+} from "./src/declaration";
 
 // ─── Configuration ───────────────────────────────────────────────────────────
 
@@ -45,17 +68,23 @@ function parseMaxEvents(): number {
 
 const MAX_EVENTS = parseMaxEvents();
 
-const EVENT_TYPE = "tennis-club-membership";
+// The job runs in the namespace of OpenCRVS, so the short service names
+// resolve.
+const GATEWAY_URL = "http://gateway:7070";
+const EVENTS_URL = "http://events:5555";
+
+/** A seeded user. Each user can read the event configurations. */
+const USERNAME = "r.flnrtzbz";
+const PASSWORD = "test";
+
+/** Test environments accept this code for two-factor authentication. */
+const VERIFICATION_CODE = "000000";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 interface DbUser {
   id: string;
   role: string;
-}
-
-interface DbLocation {
-  id: string;
 }
 
 interface ActionRow {
@@ -91,7 +120,7 @@ const TRACKING_ID_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 /** Random 3-char prefix, fixed for the lifetime of the process. */
 const TRACKING_ID_PREFIX = Array.from(
   { length: 3 },
-  () => TRACKING_ID_CHARS[Math.floor(Math.random() * TRACKING_ID_CHARS.length)]
+  () => TRACKING_ID_CHARS[Math.floor(Math.random() * TRACKING_ID_CHARS.length)],
 ).join("");
 
 let trackingIdCounter = 0;
@@ -142,67 +171,38 @@ function advanceDateBySeconds(d: Date): Date {
   return new Date(d.getTime() + secondsMs);
 }
 
-// ─── Declaration generator ───────────────────────────────────────────────────
+// ─── Event configuration ─────────────────────────────────────────────────────
 
-function generateDeclaration(): object {
-  const firstName = faker.person.firstName();
-  const middleName = faker.helpers.maybe(() => faker.person.middleName(), {
-    probability: 0.3,
+const AuthenticateResponse = z.object({ nonce: z.string() });
+const VerifyCodeResponse = z.object({ token: z.string() });
+
+async function getToken(): Promise<string> {
+  const authenticateResponse = await fetch(`${GATEWAY_URL}/auth/authenticate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username: USERNAME, password: PASSWORD }),
   });
-  const surname = faker.person.lastName();
+  const { nonce } = AuthenticateResponse.parse(
+    await authenticateResponse.json(),
+  );
 
-  const recFirstName = faker.person.firstName();
-  const recMiddleName = faker.helpers.maybe(() => faker.person.middleName(), {
-    probability: 0.3,
+  const verifyResponse = await fetch(`${GATEWAY_URL}/auth/verifyCode`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ nonce, code: VERIFICATION_CODE }),
   });
-  const recSurname = faker.person.lastName();
-  const recRole = pick([
-    "Registrar",
-    "Coach",
-    "Club President",
-    "Secretary",
-    "Treasurer",
-  ]);
+  const { token } = VerifyCodeResponse.parse(await verifyResponse.json());
 
-  return {
-    "applicant.name": {
-      firstname: firstName,
-      middlename: middleName ?? "",
-      surname,
-    },
-    "applicant.dob": faker.date
-      .birthdate({ min: 5, max: 90, mode: "age" })
-      .toISOString()
-      .slice(0, 10),
-    "applicant.tob": `${String(faker.number.int({ min: 0, max: 23 })).padStart(
-      2,
-      "0"
-    )}:${String(faker.number.int({ min: 0, max: 59 })).padStart(2, "0")}`,
-    "applicant.registrationDuration": {
-      unit: pick(["Hours", "Days", "Minutes"]),
-      numericValue: faker.number.int({ min: 1, max: 72 }),
-    },
-    "recommender.name": {
-      firstname: recFirstName,
-      middlename: recMiddleName ?? "",
-      surname: recSurname,
-    },
-    "recommender.id": String(
-      faker.number.int({ min: 1000000000, max: 9999999999 })
-    ),
-    "recommender.none": false,
-    "recommender.role": recRole,
-    "recommender.device": pick(["Mobile phone", "Tablet", "Desktop computer"]),
-    "recommender.fullHonorificName": `${pick([
-      "Mr.",
-      "Mrs.",
-      "Ms.",
-      "Dr.",
-    ])} ${recFirstName} ${recSurname}`,
-    "recommender2.id": String(
-      faker.number.int({ min: 1000000000, max: 9999999999 })
-    ),
-  };
+  return token;
+}
+
+/** Returns each event configuration with all of its versions. */
+async function getEventConfigurations(): Promise<VersionedEventConfig[]> {
+  const client = createClient(EVENTS_URL, `Bearer ${await getToken()}`);
+
+  return VersionedEventConfig.array().parse(
+    await client.event.config.get.query(),
+  );
 }
 
 // ─── Action chain templates ──────────────────────────────────────────────────
@@ -428,23 +428,49 @@ async function main() {
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
 
-  // ── Bootstrap: load locations & users from DB ──
-  const { rows: locationRows } = await pool.query<DbLocation>(
-    "SELECT id FROM app.locations"
+  // ── Bootstrap: load event configurations from the API, places & users from DB ──
+  const configurations = await getEventConfigurations();
+  if (configurations.length === 0) {
+    console.error("❌ The country config has no events.");
+    await pool.end();
+    process.exit(1);
+  }
+  const versionResolvers = configurations.map(createVersionResolver);
+  console.log(
+    `📋 Loaded events: ${configurations.map(({ id }) => id).join(", ")}`,
+  );
+
+  const { rows: locationRows } = await pool.query(
+    `SELECT id, name, location_type AS "locationType",
+            administrative_area_id AS "administrativeAreaId"
+       FROM app.locations
+      WHERE deleted_at IS NULL`,
   );
   if (locationRows.length === 0) {
     console.error(
-      "❌ No locations found in app.locations — seed locations first."
+      "❌ No locations found in app.locations — seed locations first.",
     );
     await pool.end();
     process.exit(1);
   }
-  const locationIds = locationRows.map((r) => r.id);
+  const locations = SetLocationPayload.array().parse(locationRows);
+  const locationIds = locations.map((r) => r.id);
   console.log(`📍 Loaded ${locationIds.length} locations`);
+
+  const { rows: administrativeAreaRows } = await pool.query(
+    `SELECT id, name, parent_id AS "parentId"
+       FROM app.administrative_areas
+      WHERE deleted_at IS NULL`,
+  );
+  const hierarchy = createHierarchyPicker(
+    SetAdministrativeAreaPayload.array().parse(administrativeAreaRows),
+    locations,
+  );
+  const storeFiles = createFileStore();
 
   const { rows: userRows } = await pool.query<DbUser>(
     "SELECT id, role FROM app.users WHERE status = $1",
-    ["active"]
+    ["active"],
   );
   if (userRows.length === 0) {
     console.error("❌ No active users found in app.users — seed users first.");
@@ -463,7 +489,7 @@ async function main() {
     : "∞ (unlimited)";
   console.log(
     `\n🚀 Starting seeder: ${BATCH_SIZE} events/batch, ${SLEEP_MS}ms pause, target: ${limitLabel}\n` +
-      `   Press Ctrl+C to stop gracefully.\n`
+      `   Press Ctrl+C to stop gracefully.\n`,
   );
 
   while (!stopping && totalEvents < MAX_EVENTS) {
@@ -479,11 +505,12 @@ async function main() {
       const eventValues: string[] = [];
       const eventParams: unknown[] = [];
       const actionRows: unknown[][] = [];
+      const files: RecordFile[] = [];
 
       let paramIdx = 1;
 
       for (let i = 0; i < eventsThisBatch; i++) {
-        const eventId = randomUUID();
+        const eventId = UUID.parse(randomUUID());
         const trackingId = generateTrackingId();
         const txIdInit = `tmp-${randomUUID()}`;
         const txIdMain = randomUUID();
@@ -491,17 +518,22 @@ async function main() {
 
         const baseDate = randomBaseDate();
 
+        // The record keeps the version that is in effect on its date, as in
+        // the events service.
+        const version = pick(versionResolvers)(baseDate);
+
         // Insert event
         eventValues.push(
-          `($${paramIdx++}, $${paramIdx++}, $${paramIdx++}, $${paramIdx++}, $${paramIdx++}, $${paramIdx++}, 'initial')`
+          `($${paramIdx++}, $${paramIdx++}, $${paramIdx++}, $${paramIdx++}, $${paramIdx++}, $${paramIdx++}, $${paramIdx++})`,
         );
         eventParams.push(
           eventId,
-          EVENT_TYPE,
+          version.eventConfig.id,
           txIdInit,
           trackingId,
           baseDate,
-          baseDate
+          baseDate,
+          version.versionId,
         );
 
         // Pick a chain
@@ -512,8 +544,9 @@ async function main() {
           registrationNumber,
         });
 
-        // Generate the declaration once for this event
-        const declaration = generateDeclaration();
+        // Generated at the DECLARE action, because some conditionals count
+        // days from the date of that action.
+        let declaration: ActionUpdate = {};
 
         let ts = baseDate;
         let lastRequestedRow: unknown[] | null = null;
@@ -559,8 +592,33 @@ async function main() {
           } else {
             const actionId = randomUUID();
             const txId = spec.txGroup === "init" ? txIdInit : txIdMain;
+            const target = {
+              eventId,
+              version,
+              declaredAt: ts,
+              hierarchy,
+              state: "declared",
+            } as const;
+            if (spec.hasDeclaration) {
+              declaration = generateDeclaration(target);
+            }
+            const annotation = spec.hasAnnotation
+              ? generateAnnotation(
+                  target,
+                  DeclarationActions.parse(spec.actionType),
+                  declaration,
+                )
+              : null;
             const actionUser = pick(userRows);
             const locationId = pick(locationIds);
+
+            // The Accepted action repeats these values, so only the Requested action adds the files.
+            files.push(
+              ...[
+                ...(spec.hasDeclaration ? getFileValues(declaration) : []),
+                ...getFileValues(annotation ?? {}),
+              ].map((value) => ({ value, createdBy: actionUser.id })),
+            );
 
             const row = [
               actionId,
@@ -578,12 +636,7 @@ async function main() {
               txId,
               spec.extras?.custom_action_type ?? null,
               spec.extras?.content ? JSON.stringify(spec.extras.content) : "{}",
-              spec.hasAnnotation
-                ? JSON.stringify({
-                    "review.comment": faker.lorem.sentence(),
-                    "review.signature": null,
-                  })
-                : null,
+              annotation ? JSON.stringify(annotation) : null,
               spec.hasDeclaration
                 ? JSON.stringify(declaration)
                 : JSON.stringify({}),
@@ -600,15 +653,28 @@ async function main() {
         totalActions += specs.length;
       }
 
+      // The records refer to their files, so the files are stored first.
+      await storeFiles(files);
+
       // Bulk-insert events
       await client.query(
         `INSERT INTO app.events (id, event_type, transaction_id, tracking_id, created_at, updated_at, config_version_id)
          VALUES ${eventValues.join(", ")}`,
-        eventParams
+        eventParams,
       );
 
-      // Bulk-insert actions (parameterised per row to stay safe with types)
-      for (const row of actionRows) {
+      /***
+       * Limit is arbitrary. Technically it allows 2^16 parameters, so there is room for additional params.
+       */
+      const ACTION_ROWS_PER_INSERT = 1000;
+      // Bulk-insert actions
+      for (let i = 0; i < actionRows.length; i += ACTION_ROWS_PER_INSERT) {
+        const rows = actionRows.slice(i, i + ACTION_ROWS_PER_INSERT);
+        const values = rows.map(
+          (row, r) =>
+            `(${row.map((_, c) => `$${r * row.length + c + 1}`).join(",")})`,
+        );
+
         await client.query(
           `INSERT INTO app.event_actions
             (id, action_type, status, event_id, created_by, created_by_role,
@@ -616,8 +682,8 @@ async function main() {
              assigned_to, registration_number, request_id, transaction_id,
              custom_action_type, content, annotation, declaration,
              original_action_id, created_by_signature)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
-          row
+           VALUES ${values.join(", ")}`,
+          rows.flat(),
         );
       }
 
@@ -625,9 +691,9 @@ async function main() {
       totalEvents += eventsThisBatch;
       const total = Date.now() - start;
       console.log(
-        `✅ Batch ${batchNum}: +${eventsThisBatch} events | Total: ${totalEvents} events, ${totalActions} actions, took ${total}ms so ${Math.round(
-          total / eventsThisBatch
-        )}ms per event`
+        `✅ Batch ${batchNum}: +${eventsThisBatch} events, ${files.length} files | Total: ${totalEvents} events, ${totalActions} actions, took ${total}ms so ${Math.round(
+          total / eventsThisBatch,
+        )}ms per event`,
       );
     } catch (err) {
       await client.query("ROLLBACK");
@@ -642,7 +708,7 @@ async function main() {
   }
 
   console.log(
-    `\n🏁 Stopped. Inserted ${totalEvents} events and ${totalActions} actions total.\n`
+    `\n🏁 Stopped. Inserted ${totalEvents} events and ${totalActions} actions total.\n`,
   );
   await pool.end();
 }
