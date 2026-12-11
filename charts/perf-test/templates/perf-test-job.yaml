@@ -21,26 +21,22 @@ spec:
       {{- end }}
       containers:
         - name: generator
+          {{- if .Values.command }}
           command:
-          {{- if .Values.command }}
-            {{- toYaml .Values.command | nindent 10 }}
-          {{- else }}
-            ["k6"]
-          {{- end }}
+            {{- toYaml .Values.command | nindent 12 }}
           args:
-          {{- if .Values.command }}
-            {{- toYaml .Values.command | nindent 10 }}
+            {{- toYaml .Values.args | nindent 12 }}
           {{- else }}
-            - run
-            - /app/{{ .Values.k6_script }}.js
-          {{- if .Values.k6_output }}
-            - --out
-            - {{ .Values.k6_output }}
-          {{- end }}
+          {{- /* The same -e settings for both k6 runs. The test reads the configurations that the first run writes. */}}
+          {{- $env := printf "-e %s" (printf "CONFIGURATIONS_FILE=%s" .Values.configurations_file | squote) }}
           {{- range $k, $v := .Values.k6_env_args }}
-            - -e
-            - {{ $k }}={{ $v }}
+          {{- $env = printf "%s -e %s" $env (printf "%s=%s" $k $v | squote) }}
           {{- end }}
+          command: ["sh", "-c"]
+          args:
+            - >-
+              k6 run --quiet {{ $env }} /app/configurations.js &&
+              k6 run {{ if .Values.k6_output }}--out {{ .Values.k6_output }} {{ end }}{{ $env }} /app/{{ .Values.k6_script }}.js
           {{- end }}
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}

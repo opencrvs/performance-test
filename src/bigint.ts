@@ -14,3 +14,6 @@ BigInt.prototype.valueOf = () => {
 if (typeof globalThis.BigInt === "undefined") {
   Object.assign(globalThis, { BigInt });
 }
+
+// A module, so that the function above does not replace the global BigInt type of TypeScript.
+export {};

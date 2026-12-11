@@ -3,6 +3,7 @@
  *
  * `setup()` loads the event configurations and the places once from the API. See `loadEventSetup`.
  * k6 gives each VU its own copy of the setup data, so the setup keeps only a sample of the places.
+ * With CONFIGURATIONS_FILE, the VUs read the configurations from a SharedArray instead. See `src/configurations.ts`.
  * Each VU builds declarations with the same code as the data generator. See `src/declaration.ts`.
  *
  * Event mix:
@@ -23,7 +24,6 @@ import {
   createHierarchyPicker,
   createVersionResolver,
   DeclarationTarget,
-  findVersionInEffect,
   generateAnnotation,
   generateDeclaration,
   HierarchyPicker,
@@ -38,6 +38,8 @@ import {
   listLocations,
 } from "./client";
 import { config } from "./config";
+import { sharedConfigurations } from "./configurations";
+import { trimConfiguration } from "./trim";
 
 /** The number of locations of each location type that the sample keeps. */
 const LOCATIONS_PER_TYPE = 200;
@@ -56,6 +58,9 @@ type EventWeights = Record<string, number>;
 
 /** The data that `setup()` returns. k6 gives a copy to each VU. */
 export type EventSetup = {
+  /** The event types, in the order of the shared configurations. */
+  eventTypes: string[];
+  /** Empty when the VUs read the shared configurations. */
   configurations: VersionedEventConfig[];
   weights: EventWeights;
   areas: AreaRef[];
@@ -83,72 +88,6 @@ function sampleLocations(locations: LocationRef[]): LocationRef[] {
   return [...byType.values()].flatMap((group) =>
     sample(group, LOCATIONS_PER_TYPE),
   );
-}
-
-/** The actions whose forms a record fills. See `generateRecord`. */
-const FILLED_ACTIONS: string[] = ["DECLARE", "REGISTER"];
-
-/** A text of the configuration, e.g. a label. The records do not use the texts. */
-function isText(value: unknown): boolean {
-  return (
-    typeof value === "object" && value !== null && "defaultMessage" in value
-  );
-}
-
-/**
- * Returns a copy of the value without the parts that the records do not use:
- * the texts, the validation of the fields and all of a street address field except its id.
- */
-function withoutUnusedParts(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(withoutUnusedParts);
-  }
-  if (typeof value !== "object" || value === null) {
-    return value;
-  }
-
-  return Object.fromEntries(
-    Object.entries(value)
-      .filter(([key, entry]) => key !== "validation" && !isText(entry))
-      .map(([key, entry]) => [
-        key,
-        key === "streetAddressForm"
-          ? (entry as Array<{ id: string }>).map(({ id }) => ({ id }))
-          : withoutUnusedParts(entry),
-      ]),
-  );
-}
-
-/**
- * Returns the version in effect now. The records use the current date.
- * NOTE: A version that takes effect during the test is not included, so the records keep the older form.
- */
-function currentVersion(
-  configuration: VersionedEventConfig,
-): VersionedEventConfig["versions"] {
-  const current = findVersionInEffect(configuration, new Date());
-
-  return current ? [current] : [];
-}
-
-/**
- * Keeps only the parts of a configuration that the records use: the version in effect now, the date of the event and the filled actions.
- * k6 gives each VU its own copy of the setup data, so a smaller configuration uses less memory in each VU.
- */
-function trimConfiguration(
-  configuration: VersionedEventConfig,
-): VersionedEventConfig {
-  return withoutUnusedParts({
-    id: configuration.id,
-    versions: currentVersion(configuration).map(
-      ({ id, effectiveFrom, dateOfEvent, actions }) => ({
-        id,
-        effectiveFrom,
-        dateOfEvent,
-        actions: actions.filter(({ type }) => FILLED_ACTIONS.includes(type)),
-      }),
-    ),
-  }) as VersionedEventConfig;
 }
 
 /** Returns some areas at the lowest level and all areas above them. */
@@ -226,7 +165,7 @@ export function loadEventSetup(mix: "readme" | "equal" = "readme"): EventSetup {
     config.username,
     config.password,
   );
-  const configurations = getEventConfigurations(token);
+  const configurations = sharedConfigurations ?? getEventConfigurations(token);
   const locations = listLocations(token);
   const areas = listAdministrativeAreas(token);
   if (!configurations?.length || !locations?.length || !areas?.length) {
@@ -235,7 +174,8 @@ export function loadEventSetup(mix: "readme" | "equal" = "readme"): EventSetup {
     );
   }
 
-  const eventTypes = configurations.map(({ id }) => id);
+  // A SharedArray is not an array, but Array.from() reads it.
+  const eventTypes = Array.from(configurations, ({ id }) => id);
   const weights = __ENV.EVENT_WEIGHTS
     ? parseWeights(__ENV.EVENT_WEIGHTS, eventTypes)
     : mix === "equal"
@@ -244,10 +184,13 @@ export function loadEventSetup(mix: "readme" | "equal" = "readme"): EventSetup {
   logEventMix(weights);
 
   return {
+    eventTypes,
     // An event type with weight 0 gets no records, so the VUs do not need its configuration.
-    configurations: configurations
-      .filter(({ id }) => (weights[id] ?? 0) > 0)
-      .map(trimConfiguration),
+    configurations: sharedConfigurations
+      ? []
+      : configurations
+          .filter(({ id }) => (weights[id] ?? 0) > 0)
+          .map(trimConfiguration),
     weights,
     areas: sampleAreas(areas),
     locations: sampleLocations(locations),
@@ -270,16 +213,35 @@ type VUState = {
 
 let state: VUState | undefined;
 
+/**
+ * Returns the version resolver of each event type.
+ * A VU reads a shared configuration again for each record, so it keeps no copy of the configuration.
+ */
+function versionResolvers(setup: EventSetup): Array<[string, VersionResolver]> {
+  const shared = sharedConfigurations;
+  if (!shared) {
+    return setup.configurations.map((configuration) => [
+      configuration.id,
+      createVersionResolver(configuration),
+    ]);
+  }
+
+  return setup.eventTypes.map((eventType, index) => [
+    eventType,
+    (date) => createVersionResolver(shared[index])(date),
+  ]);
+}
+
 function getState(setup: EventSetup): VUState {
   if (state) {
     return state;
   }
 
-  const events = setup.configurations
-    .map((configuration) => ({
-      eventType: configuration.id,
-      weight: setup.weights[configuration.id] ?? 0,
-      resolveVersion: createVersionResolver(configuration),
+  const events = versionResolvers(setup)
+    .map(([eventType, resolveVersion]) => ({
+      eventType,
+      weight: setup.weights[eventType] ?? 0,
+      resolveVersion,
     }))
     .filter(({ weight }) => weight > 0);
 
