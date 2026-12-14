@@ -63,13 +63,18 @@ spec:
           {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
-      {{- with .Values.nodeSelector }}
-      nodeSelector:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
-      {{- with .Values.affinity }}
+      {{- if .Values.node_selector }}
       affinity:
-        {{- toYaml . | nindent 8 }}
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                {{- range $k, $v := .Values.node_selector }}
+                  - key: {{ $k | quote }}
+                    operator: In
+                    values:
+                      - {{ $v | quote }}
+                {{- end }}
       {{- end }}
       {{- with .Values.tolerations }}
       tolerations:

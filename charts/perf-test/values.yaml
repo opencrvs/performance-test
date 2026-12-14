@@ -13,9 +13,22 @@ job:
 
 resources: {}
 
-nodeSelector: {}
+# Label selector for the nodes that run the job. A node must have all the labels.
+# Example:
+# node_selector:
+#   role: perf-test
+node_selector: {}
+
+# Tolerations for taints on nodes. Kubernetes does not start the pod on a node
+# with a taint that the pod does not tolerate. Use it with node_selector to run
+# the job on a node that is kept for one app.
+# Example:
+# tolerations:
+#   - key: dedicated
+#     operator: Equal
+#     value: perf-test
+#     effect: NoSchedule
 tolerations: []
-affinity: {}
 
 # Optional: override command/args if your image does not already have the right entrypoint
 command: []
