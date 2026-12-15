@@ -6,32 +6,20 @@ Helm chart creates one time kubernetes job to generate data.
 
 # What the job needs
 
-The generator builds each declaration from the event configurations of the
-running OpenCRVS. To get the configurations, the generator logs in through the
-gateway. Then it calls `event.config.get` on the events service. Each record
-gets a random event from all the events in the configurations.
-
-- The job must run in the same namespace as OpenCRVS. By default, the job uses
-  the addresses `http://gateway:7070` and `http://events:5555` (`env.gatewayUrl`
-  and `env.eventsUrl`), and these short names resolve only in that namespace.
-  The `data-generator.yml` workflow of the infrastructure repository installs
-  the chart with
-  `--namespace "opencrvs-${ENV}"`.
-- The job logs in as the seeded user `r.flnrtzbz`, with the password `test`
-  and the code `000000`.
+- The job reads the event configurations through the gateway and the events
+  service. Run the job in the namespace of OpenCRVS, or set `env.gatewayUrl`
+  and `env.eventsUrl`.
 - The job stores the files of the records in the bucket of the documents
-  service. It reads the credentials from the secret that the documents service
-  reads, `s3-opencrvs-users` by default. Set `s3.endpoint` to the object store
-  of the environment, e.g.
-  `http://rustfs-0.rustfs.opencrvs-deps-perftest.svc.cluster.local:3535`.
+  service. Set `s3.endpoint` to the object store of the environment.
 
 # Values
 
 Create you own `values.yaml` using values.yaml as reference.
 
+
 # Install/Upgrade from your laptop
 
-Example of custom generate-data.yaml file\*\*
+Example of custom generate-data.yaml file**
 
 ```yaml
 postgres:
@@ -45,6 +33,7 @@ env:
   count: 1000
 ```
 
+
 **Install/upgrade command**
 
 ```
@@ -54,6 +43,7 @@ helm upgrade \
   -f generate-data.yaml \
   generate-data-job chart/performance-test/
 ```
+
 
 # Install/Upgrade from GitHub Actions workflow
 

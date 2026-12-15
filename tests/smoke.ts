@@ -29,7 +29,6 @@ import {
 } from '../src/events'
 import { smokeThresholds } from '../src/thresholds'
 
-/** k6 adds these tags to the requests of the scenario, but not to the requests of setup(). */
 const SCENARIO_TAGS = { phase: 'smoke' }
 
 export const options: Options = {

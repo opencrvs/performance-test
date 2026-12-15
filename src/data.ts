@@ -1,0 +1,121 @@
+/**
+ * Generates random values for declarations.
+ *
+ * No external libraries — uses only Math.random() so it works inside k6.
+ */
+
+// ─── Name pools ───────────────────────────────────────────────────────────────
+
+const FIRST_NAMES = [
+  'James',
+  'Mary',
+  'John',
+  'Patricia',
+  'Robert',
+  'Jennifer',
+  'Michael',
+  'Linda',
+  'William',
+  'Barbara',
+  'David',
+  'Susan',
+  'Richard',
+  'Jessica',
+  'Joseph',
+  'Sarah',
+  'Thomas',
+  'Karen',
+  'Charles',
+  'Lisa',
+  'Chanda',
+  'Mweene',
+  'Bwalya',
+  'Mutale',
+  'Naledi',
+  'Thandiwe',
+  'Sipho',
+  'Nomsa',
+  'Thabo',
+  'Zanele'
+]
+
+const LAST_NAMES = [
+  'Smith',
+  'Johnson',
+  'Williams',
+  'Brown',
+  'Jones',
+  'Garcia',
+  'Miller',
+  'Davis',
+  'Mwansa',
+  'Phiri',
+  'Banda',
+  'Tembo',
+  'Mulenga',
+  'Chanda',
+  'Kabwe',
+  'Musonda',
+  'Mutale',
+  'Zulu',
+  'Dlamini',
+  'Khumalo'
+]
+
+const STREET_SUFFIXES = ['Street', 'Avenue', 'Road', 'Lane', 'Drive']
+const WORDS = ['lorem', 'ipsum', 'dolor', 'sit', 'amet', 'consectetur', 'elit']
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+export function pick<T>(arr: readonly T[]): T {
+  return arr[Math.floor(Math.random() * arr.length)]
+}
+
+export function randInt(min: number, max: number): number {
+  return Math.floor(Math.random() * (max - min + 1)) + min
+}
+
+export function chance(probability: number): boolean {
+  return Math.random() < probability
+}
+
+export function digits(length: number): string {
+  return Array.from({ length }, () => randInt(0, 9)).join('')
+}
+
+export function uuid(): string {
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) =>
+    (c === 'x' ? randInt(0, 15) : randInt(8, 11)).toString(16)
+  )
+}
+
+export function dateBetween(from: Date, to: Date): Date {
+  return new Date(
+    from.getTime() + Math.random() * (to.getTime() - from.getTime())
+  )
+}
+
+export function randomTime(): string {
+  return `${String(randInt(0, 23)).padStart(2, '0')}:${String(randInt(0, 59)).padStart(2, '0')}`
+}
+
+export function randomId(): string {
+  return String(randInt(1_000_000_000, 9_999_999_999))
+}
+
+export const firstName = () => pick(FIRST_NAMES)
+export const lastName = () => pick(LAST_NAMES)
+export const word = () => pick(WORDS)
+
+export function email(): string {
+  return `${firstName()}.${lastName()}${randInt(0, 99)}@example.com`.toLowerCase()
+}
+
+export function street(): string {
+  return `${lastName()} ${pick(STREET_SUFFIXES)}`
+}
+
+export function sentence(): string {
+  const text = Array.from({ length: randInt(3, 10) }, word).join(' ')
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`
+}

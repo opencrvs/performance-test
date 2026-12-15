@@ -160,7 +160,6 @@ function rateStages(weight: number) {
 
 // ─── Options ──────────────────────────────────────────────────────────────────
 
-/** k6 adds these tags to the requests of the scenarios, but not to the requests of setup(). */
 const SCENARIO_TAGS = { phase: "load" };
 
 export const options: Options = {
@@ -196,7 +195,6 @@ export const options: Options = {
 
   thresholds: {
     ...productionThresholds,
-    // Only the requests of the scenarios. The requests of setup() are slow and must not stop the test.
     "http_req_duration{phase:load}": [
       { threshold: "p(95)<2000", abortOnFail: true, delayAbortEval: "30s" },
     ],
@@ -231,7 +229,7 @@ export function registrarVU(setup: EventSetup): void {
   if (!event?.id) return;
   const record = generateRecord(setup, event);
 
-  // Filling in the declaration (60–120 s). The client uploads each attachment when the user adds it.
+  // Filling in the declaration (60–120 s)
   think(60, 120);
   uploadFiles(ctx.token, record.declaration, record.declareAnnotation);
 
@@ -240,7 +238,7 @@ export function registrarVU(setup: EventSetup): void {
     ctx.token,
     event.id,
     record.declaration,
-    record.declareAnnotation,
+    record.declareAnnotation
   );
   think(5, 15);
 
@@ -253,27 +251,28 @@ export function registrarVU(setup: EventSetup): void {
   assignEvent(ctx.token, event.id, ctx.userId);
   think(5, 10);
 
-  // Step 5: Register. The registrar signs before the registration.
+  // Step 5: Register
   uploadFiles(ctx.token, record.registerAnnotation);
   registerEvent(
     ctx.token,
     event.id,
     record.declaration,
-    record.registerAnnotation,
+    record.registerAnnotation
   );
 
   // Phase 3: Back on workqueue before next case (30–90 s)
   stayOnWorkqueue(ctx, 30 + Math.random() * 60);
 }
 
-/** Searches a first name in a random event type. Returns `null` when the form of the event has no name field. */
 function searchByRandomName(
   ctx: VUContext,
-  setup: EventSetup,
+  setup: EventSetup
 ): SearchResult | null {
   const search = generateNameSearch(setup);
 
-  return search ? searchByName(ctx.token, search.eventType, search.name) : null;
+  return search
+    ? searchByName(ctx.token, search.eventType, search.fieldId, search.name)
+    : null;
 }
 
 /**

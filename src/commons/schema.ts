@@ -1,14 +1,10 @@
 /**
- * Checks data against the JSON schema of a conditional.
- *
- * The toolkit uses ajv for this. This checker knows only the keywords that the conditional builders of the toolkit write.
- * See `packages/commons/src/conditionals/conditionals.ts` and `validate.ts` in opencrvs-core.
- * A keyword that the checker does not know throws an error. So a new keyword does not pass without notice.
+ * Replaces ajv. Knows only the keywords that the conditionals in `packages/commons/src/conditionals/` of opencrvs-core write.
+ * An unknown keyword throws an error.
  */
 
 export type JSONSchema = { [keyword: string]: unknown };
 
-/** The data that the checker reads `$data` references from, and the path of the current value in it. */
 type Location = {
   root: Record<string, unknown>;
   path: string[];
@@ -23,7 +19,6 @@ type ActionDateReference = {
   };
 };
 
-/** The parts of an action that conditionals read. */
 type ConditionalAction = {
   id?: string;
   type: string;
@@ -35,7 +30,6 @@ type ConditionalAction = {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Keywords that do not check anything. */
 const ANNOTATIONS = new Set([
   "$id",
   "$schema",
@@ -66,8 +60,8 @@ export function isEqual(a: unknown, b: unknown): boolean {
     aKeys.every((key) =>
       isEqual(
         (a as Record<string, unknown>)[key],
-        (b as Record<string, unknown>)[key],
-      ),
+        (b as Record<string, unknown>)[key]
+      )
     )
   );
 }
@@ -104,21 +98,16 @@ function hasType(data: unknown, type: string): boolean {
   }
 }
 
-/** Reads a JSON pointer, e.g. `$form/child.dob`, as segments. */
 function readPointer(root: unknown, segments: string[]): unknown {
   return segments
     .filter((segment) => segment !== "")
     .map((segment) => segment.replace(/~1/g, "/").replace(/~0/g, "~"))
     .reduce<unknown>(
       (current, segment) => (isObject(current) ? current[segment] : undefined),
-      root,
+      root
     );
 }
 
-/**
- * Resolves an absolute pointer (`/$now`) or a relative pointer (`1/mother.dob`).
- * A relative pointer goes up its number of levels from the current value.
- */
 function resolveDataReference(reference: string, { root, path }: Location) {
   if (reference.startsWith("/")) {
     return readPointer(root, reference.split("/"));
@@ -132,7 +121,6 @@ function resolveDataReference(reference: string, { root, path }: Location) {
   ]);
 }
 
-/** A date in the format `YYYY-MM-DD` that exists in the calendar. */
 function isDate(value: string): boolean {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!match) {
@@ -145,13 +133,10 @@ function isDate(value: string): boolean {
   return date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 }
 
-/**
- * Returns the accepted date of the first or the last matching action, as `YYYY-MM-DD`.
- * NOTE: A copy of `resolveActionDate` in `validate.ts`, in UTC.
- */
+/** Copy of `resolveActionDate` in `validate.ts`, in UTC. */
 function resolveActionDate(
   event: { actions?: ConditionalAction[] } | undefined,
-  { match, occurrence }: ActionDateReference["$action"],
+  { match, occurrence }: ActionDateReference["$action"]
 ): string | undefined {
   const actions = event?.actions ?? [];
   const dates = actions
@@ -160,15 +145,15 @@ function resolveActionDate(
       match.some(
         ({ type, customActionType }) =>
           action.type === type &&
-          (!customActionType || action.customActionType === customActionType),
-      ),
+          (!customActionType || action.customActionType === customActionType)
+      )
     )
     .map(
       (action) =>
         (action.originalActionId &&
           actions.find(({ id }) => id === action.originalActionId)
             ?.createdAt) ||
-        action.createdAt,
+        action.createdAt
     )
     .sort();
 
@@ -177,7 +162,7 @@ function resolveActionDate(
   return date?.slice(0, 10);
 }
 
-/** NOTE: A copy of the `daysFromDate` keyword in `validate.ts`. */
+/** Copy of the `daysFromDate` keyword in `validate.ts`. */
 function isDaysFromDate(
   {
     days,
@@ -189,7 +174,7 @@ function isDaysFromDate(
     referenceDate?: string | DataReference | ActionDateReference;
   },
   data: string,
-  location: Location,
+  location: Location
 ): boolean {
   const date = new Date(data);
   if (isNaN(date.getTime())) {
@@ -199,7 +184,7 @@ function isDaysFromDate(
   const reference = isActionDateReference(referenceDate)
     ? resolveActionDate(
         location.root.$event as { actions?: ConditionalAction[] },
-        referenceDate.$action,
+        referenceDate.$action
       )
     : isDataReference(referenceDate)
       ? resolveDataReference(referenceDate.$data, location)
@@ -208,7 +193,7 @@ function isDaysFromDate(
   const baseDate = new Date(
     typeof reference === "string" && reference
       ? reference
-      : String(location.root.$now),
+      : String(location.root.$now)
   );
   if (isNaN(baseDate.getTime())) {
     return false;
@@ -223,11 +208,11 @@ function isDaysFromDate(
 
 const compiledFunctions = new Map<string, Function>();
 
-/** NOTE: A copy of the `customClientValidator` keyword in `validate.ts`. */
+/** Copy of the `customClientValidator` keyword in `validate.ts`. */
 function runClientFunction(
   code: string,
   data: unknown,
-  root: Record<string, unknown>,
+  root: Record<string, unknown>
 ): unknown {
   let fn = compiledFunctions.get(code);
   if (!fn) {
@@ -238,16 +223,12 @@ function runClientFunction(
   return fn(data, root);
 }
 
-/**
- * Checks one keyword. A keyword that is for another type of data passes, as in JSON schema.
- * A `$data` reference that resolves to `undefined` passes, as in ajv.
- */
 function checkKeyword(
   keyword: string,
   value: unknown,
   schema: JSONSchema,
   data: unknown,
-  location: Location,
+  location: Location
 ): boolean {
   if (ANNOTATIONS.has(keyword) || keyword === "then" || keyword === "else") {
     return true;
@@ -263,7 +244,7 @@ function checkKeyword(
   switch (keyword) {
     case "type":
       return (Array.isArray(expected) ? expected : [expected]).some((type) =>
-        hasType(data, type as string),
+        hasType(data, type as string)
       );
     case "const":
       return isEqual(data, expected);
@@ -283,7 +264,7 @@ function checkKeyword(
             checkSchema(propertySchema, data[key], {
               ...location,
               path: [...location.path, key],
-            }),
+            })
         )
       );
     case "items":
@@ -293,7 +274,7 @@ function checkKeyword(
           checkSchema(expected as JSONSchema, item, {
             ...location,
             path: [...location.path, String(index)],
-          }),
+          })
         )
       );
     case "contains":
@@ -303,23 +284,23 @@ function checkKeyword(
           checkSchema(expected as JSONSchema, item, {
             ...location,
             path: [...location.path, String(index)],
-          }),
+          })
         )
       );
     case "not":
       return !checkSchema(expected as JSONSchema, data, location);
     case "allOf":
       return (expected as JSONSchema[]).every((part) =>
-        checkSchema(part, data, location),
+        checkSchema(part, data, location)
       );
     case "anyOf":
       return (expected as JSONSchema[]).some((part) =>
-        checkSchema(part, data, location),
+        checkSchema(part, data, location)
       );
     case "oneOf":
       return (
         (expected as JSONSchema[]).filter((part) =>
-          checkSchema(part, data, location),
+          checkSchema(part, data, location)
         ).length === 1
       );
     case "if": {
@@ -327,12 +308,14 @@ function checkKeyword(
         ? schema.then
         : schema.else;
       return (
-        branch === undefined || checkSchema(branch as JSONSchema, data, location)
+        branch === undefined ||
+        checkSchema(branch as JSONSchema, data, location)
       );
     }
     case "pattern":
       return (
-        typeof data !== "string" || new RegExp(expected as string, "u").test(data)
+        typeof data !== "string" ||
+        new RegExp(expected as string, "u").test(data)
       );
     case "minLength":
       return typeof data !== "string" || data.length >= (expected as number);
@@ -368,7 +351,7 @@ function checkKeyword(
         isDaysFromDate(
           value as Parameters<typeof isDaysFromDate>[0],
           data,
-          location,
+          location
         )
       );
     case "isLeafLevelLocation":
@@ -385,8 +368,8 @@ function checkKeyword(
         runClientFunction(
           (expected as { code: string }).code,
           data,
-          location.root,
-        ),
+          location.root
+        )
       );
     default:
       throw new Error(`The conditional has an unknown keyword '${keyword}'`);
@@ -396,21 +379,20 @@ function checkKeyword(
 function checkSchema(
   schema: JSONSchema | boolean,
   data: unknown,
-  location: Location,
+  location: Location
 ): boolean {
   if (typeof schema === "boolean") {
     return schema;
   }
 
   return Object.entries(schema).every(([keyword, value]) =>
-    checkKeyword(keyword, value, schema, data, location),
+    checkKeyword(keyword, value, schema, data, location)
   );
 }
 
-/** Returns `true` when the data matches the schema. */
 export function matchesSchema(
   schema: JSONSchema,
-  data: Record<string, unknown>,
+  data: Record<string, unknown>
 ): boolean {
   return checkSchema(schema, data, { root: data, path: [] });
 }

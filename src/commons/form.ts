@@ -1,9 +1,4 @@
-/**
- * Reads the forms, the fields and the values of an event configuration.
- *
- * NOTE: Each function is a copy of the toolkit function with the same name, without zod and lodash.
- * See `packages/commons/src/events/` in opencrvs-core.
- */
+/** Copies of functions in `packages/commons/src/events/` of opencrvs-core, without zod and lodash. */
 
 import type {
   DeclarationActionType,
@@ -20,7 +15,7 @@ type EventConfigVersion = VersionedEventConfig["versions"][number];
 /** Copy of `toEventConfig` in `EventConfig.ts`. */
 export function toEventConfig(
   config: VersionedEventConfig,
-  version: EventConfigVersion,
+  version: EventConfigVersion
 ): EventConfig {
   const {
     id: _id,
@@ -40,11 +35,11 @@ export function toEventConfig(
 /** Copy of `getDeclaration` in `utils.ts`. */
 export function getDeclaration(configuration: EventConfig) {
   const declareAction = configuration.actions.find(
-    (action) => action.type === "DECLARE",
+    (action) => action.type === "DECLARE"
   );
   if (!declareAction || !("declaration" in declareAction)) {
     throw new Error(
-      `Event '${configuration.id}' has no DECLARE action to read the declaration from`,
+      `Event '${configuration.id}' has no DECLARE action to read the declaration from`
     );
   }
 
@@ -52,14 +47,16 @@ export function getDeclaration(configuration: EventConfig) {
 }
 
 /** Copy of `getDeclarationFields` in `utils.ts`. */
-export function getDeclarationFields(configuration: EventConfig): FieldConfig[] {
+export function getDeclarationFields(
+  configuration: EventConfig
+): FieldConfig[] {
   return getDeclaration(configuration).pages.flatMap(({ fields }) => fields);
 }
 
 /** Copy of `getActionReviewFields` in `utils.ts`. */
 export function getActionReviewFields(
   configuration: EventConfig,
-  actionType: DeclarationActionType,
+  actionType: DeclarationActionType
 ): FieldConfig[] {
   const action = configuration.actions.find(({ type }) => type === actionType);
 
@@ -76,10 +73,7 @@ export function flattenFieldReference(reference: FieldReference): string[] {
   return [reference.$$field, ...reference.$$subfield];
 }
 
-/**
- * Copy of `getMixedPath` in `utils.ts`.
- * A key can have dots, e.g. `child.dob`. So the function tries the longest key first.
- */
+/** Copy of `getMixedPath` in `utils.ts`. */
 export function getMixedPath(value: unknown, path: string): unknown {
   const resolve = (current: unknown, segments: string[]): unknown => {
     if (current === null || current === undefined || segments.length === 0) {
@@ -91,7 +85,7 @@ export function getMixedPath(value: unknown, path: string): unknown {
       if (typeof current === "object" && key in current) {
         return resolve(
           (current as Record<string, unknown>)[key],
-          segments.slice(i),
+          segments.slice(i)
         );
       }
     }
@@ -123,12 +117,14 @@ export function isFileFieldValue(value: unknown): value is FileFieldValue {
 
 /** Copy of `isFileFieldWithOptionValue` in `CompositeFieldValue.ts`. */
 export function isFileFieldWithOptionValue(
-  value: unknown,
+  value: unknown
 ): value is FileFieldWithOptionValue {
   return (
     Array.isArray(value) &&
     value.every(
-      (item) => isFile(item) && typeof (item as { option?: unknown }).option === "string",
+      (item) =>
+        isFile(item) &&
+        typeof (item as { option?: unknown }).option === "string"
     )
   );
 }

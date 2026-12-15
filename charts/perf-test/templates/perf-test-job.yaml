@@ -27,7 +27,6 @@ spec:
           args:
             {{- toYaml .Values.args | nindent 12 }}
           {{- else }}
-          {{- /* The same -e settings for both k6 runs. The test reads the configurations that the first run writes. */}}
           {{- $env := printf "-e %s" (printf "CONFIGURATIONS_FILE=%s" .Values.configurations_file | squote) }}
           {{- range $k, $v := .Values.k6_env_args }}
           {{- $env = printf "%s -e %s" $env (printf "%s=%s" $k $v | squote) }}

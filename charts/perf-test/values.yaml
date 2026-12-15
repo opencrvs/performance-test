@@ -36,7 +36,6 @@ args: []
 
 k6_script: "smoke"
 
-# The file that the configurations script writes and the test reads. See tests/configurations.ts.
 configurations_file: /tmp/configurations.json
 
 k6_env_args:

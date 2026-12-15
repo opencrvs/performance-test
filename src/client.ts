@@ -23,7 +23,7 @@ function uuidv4(): string {
     .join("");
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(
     16,
-    20,
+    20
   )}-${h.slice(20)}`;
 }
 
@@ -46,14 +46,14 @@ function call(token: string, procedure: string, input: object) {
   const res = http.post(
     `${config.eventsUrl}/${procedure}?batch=1`,
     JSON.stringify({ "0": input }),
-    { headers: headers(token), tags: { name: procedure } },
+    { headers: headers(token), tags: { name: procedure } }
   );
   const ok = check(res, {
     [`${procedure}: status 200`]: (r) => r.status === 200,
   });
   if (!ok) {
     console.error(
-      `${procedure} ${res.status}: ${String(res.body).substring(0, 300)}`,
+      `${procedure} ${res.status}: ${String(res.body).substring(0, 300)}`
     );
   }
   return res;
@@ -62,20 +62,19 @@ function call(token: string, procedure: string, input: object) {
 /**
  * tRPC query (GET).
  * Wire format: GET {eventsUrl}/{procedure}?batch=1&input=<encoded>
- * NOTE: Give no input to a procedure that takes none. `JSON.stringify` then drops it and sends `{}`, as the tRPC client does.
  */
 function query(token: string, procedure: string, input?: object | string) {
   const encoded = encodeURIComponent(JSON.stringify({ "0": input }));
   const res = http.get(
     `${config.eventsUrl}/${procedure}?batch=1&input=${encoded}`,
-    { headers: headers(token), tags: { name: procedure } },
+    { headers: headers(token), tags: { name: procedure } }
   );
   const ok = check(res, {
     [`${procedure}: status 200`]: (r) => r.status === 200,
   });
   if (!ok) {
     console.error(
-      `${procedure} ${res.status}: ${String(res.body).substring(0, 300)}`,
+      `${procedure} ${res.status}: ${String(res.body).substring(0, 300)}`
     );
   }
   return res;
@@ -117,35 +116,25 @@ export function findUser(token: string, userId: string): unknown {
   return unwrap<unknown>(res);
 }
 
-/**
- * Returns each event configuration with all of its versions.
- * The events service parses the configurations before it sends them, so they have all of their default values.
- */
 export function getEventConfigurations(
-  token: string,
+  token: string
 ): VersionedEventConfig[] | null {
   return unwrap<VersionedEventConfig[]>(query(token, "event.config.get"));
 }
 
 export function listLocations(token: string): LocationRef[] | null {
   return unwrap<LocationRef[]>(
-    query(token, "locations.list", { isActive: true }),
+    query(token, "locations.list", { isActive: true })
   );
 }
 
 export function listAdministrativeAreas(token: string): AreaRef[] | null {
   return unwrap<AreaRef[]>(
-    query(token, "administrativeAreas.list", { isActive: true }),
+    query(token, "administrativeAreas.list", { isActive: true })
   );
 }
 
 // ─── Search operations ────────────────────────────────────────────────────────
-
-/** A search term for a field of the declaration, e.g. child.name. */
-export interface FieldTerm {
-  fieldId: string;
-  term: string;
-}
 
 export interface SearchResult {
   results: Array<{ id: string; trackingId: string }>;
@@ -155,7 +144,7 @@ export interface SearchResult {
 function search(
   token: string,
   eventType: string,
-  clause: object,
+  clause: object
 ): SearchResult | null {
   const res = call(token, "event.search", {
     query: { type: "and", clauses: [{ eventType, ...clause }] },
@@ -168,21 +157,10 @@ function search(
 export function searchByTrackingId(
   token: string,
   eventType: string,
-  trackingId: string,
+  trackingId: string
 ): SearchResult | null {
   return search(token, eventType, {
     trackingId: { type: "exact", term: trackingId },
-  });
-}
-
-/** BRN = registration number assigned at the REGISTERED step. */
-export function searchByBRN(
-  token: string,
-  eventType: string,
-  brn: string,
-): SearchResult | null {
-  return search(token, eventType, {
-    "legalStatuses.REGISTERED.registrationNumber": { type: "exact", term: brn },
   });
 }
 
@@ -190,77 +168,24 @@ export function searchByBRN(
 export function searchByName(
   token: string,
   eventType: string,
-  name: FieldTerm,
+  fieldId: string,
+  name: string
 ): SearchResult | null {
   return search(token, eventType, {
-    data: { [name.fieldId]: { type: "fuzzy", term: name.term } },
+    data: { [fieldId]: { type: "fuzzy", term: name } },
   });
-}
-
-/** Exact match on an ID field, e.g. mother.nid. */
-export function searchByNID(
-  token: string,
-  eventType: string,
-  nid: FieldTerm,
-): SearchResult | null {
-  return search(token, eventType, {
-    data: { [nid.fieldId]: { type: "exact", term: nid.term } },
-  });
-}
-
-/** Exact match on a date field and fuzzy match on a name field. */
-export function searchByDoBAndName(
-  token: string,
-  eventType: string,
-  dob: FieldTerm,
-  name: FieldTerm,
-): SearchResult | null {
-  return search(token, eventType, {
-    data: {
-      [dob.fieldId]: { type: "exact", term: dob.term },
-      [name.fieldId]: { type: "fuzzy", term: name.term },
-    },
-  });
-}
-
-export type EventStatus =
-  | "CREATED"
-  | "NOTIFIED"
-  | "DECLARED"
-  | "REGISTERED"
-  | "ARCHIVED";
-
-export function searchByStatus(
-  token: string,
-  eventType: string,
-  status: EventStatus,
-): SearchResult | null {
-  return search(token, eventType, { status: { type: "exact", term: status } });
-}
-
-/** flag — e.g. 'rejected', 'incomplete', 'correction-requested', 'potential-duplicate'. */
-export function searchByFlag(
-  token: string,
-  eventType: string,
-  flag: string,
-): SearchResult | null {
-  return search(token, eventType, { flags: { anyOf: [flag] } });
 }
 
 // ─── Files ────────────────────────────────────────────────────────────────────
 
-/** k6 reads files only in the init context. The path is relative to the bundle in `dist/`. */
 const sampleBytes = new Map(
   SAMPLE_FILES.map(({ filename }) => [
     filename,
     open(`../fixtures/${filename}`, "b"),
-  ]),
+  ])
 );
 
-/**
- * Uploads the sample file of each file value in the values, as the client does when a user adds a file.
- * The documents service stores the file at `{path}{transactionId}.{extension}`, so the upload gets the path of the value.
- */
+/** The documents service stores a file at `{path}{transactionId}.{extension}`. */
 export function uploadFiles(token: string, ...values: ActionUpdate[]): void {
   for (const file of values.flatMap(getFileValues)) {
     const name = file.path.split("/").pop() ?? "";
@@ -270,7 +195,7 @@ export function uploadFiles(token: string, ...values: ActionUpdate[]): void {
         file: http.file(
           sampleBytes.get(file.originalFilename) ?? "",
           file.originalFilename,
-          file.type,
+          file.type
         ),
         transactionId: name.slice(0, name.lastIndexOf(".")),
         path: file.path.slice(0, file.path.length - name.length),
@@ -278,7 +203,7 @@ export function uploadFiles(token: string, ...values: ActionUpdate[]): void {
       {
         headers: { Authorization: `Bearer ${token}` },
         tags: { name: "upload" },
-      },
+      }
     );
     check(res, {
       "upload: stored at the path of the value": (r) =>
@@ -293,7 +218,7 @@ export function declareEvent(
   token: string,
   eventId: string,
   declaration: ActionUpdate,
-  annotation: ActionUpdate,
+  annotation: ActionUpdate
 ): void {
   call(token, "event.actions.declare.request", {
     eventId,
@@ -307,7 +232,7 @@ export function declareEvent(
 export function assignEvent(
   token: string,
   eventId: string,
-  assignedTo: string,
+  assignedTo: string
 ): void {
   call(token, "event.actions.assignment.assign", {
     type: "ASSIGN",
@@ -323,7 +248,7 @@ export function registerEvent(
   token: string,
   eventId: string,
   declaration: ActionUpdate,
-  annotation: ActionUpdate,
+  annotation: ActionUpdate
 ): void {
   call(token, "event.actions.register.request", {
     type: "REGISTER",
@@ -340,7 +265,7 @@ export function registerEvent(
 export function workqueueCount(
   token: string,
   userId: string,
-  locationId: string,
+  locationId: string
 ): void {
   const slugs = [
     {
@@ -531,7 +456,7 @@ export function workqueueCount(
   const res = http.post(
     `${config.eventsUrl}/workqueue.count?batch=1`,
     JSON.stringify({ "0": slugs }),
-    { headers: headers(token), tags: { name: "workqueue.count" } },
+    { headers: headers(token), tags: { name: "workqueue.count" } }
   );
   check(res, { "workqueue.count: 200": (r) => r.status === 200 });
 }
@@ -565,7 +490,7 @@ export function workqueueSearch(token: string, locationId: string): void {
         sort: [{ field: "updatedAt", direction: "desc" }],
       },
     }),
-    { headers: headers(token), tags: { name: "workqueue.search" } },
+    { headers: headers(token), tags: { name: "workqueue.search" } }
   );
   check(res, { "workqueue.search: 200": (r) => r.status === 200 });
 }

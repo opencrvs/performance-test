@@ -1,7 +1,5 @@
 /**
- * Writes the event configurations to CONFIGURATIONS_FILE, before a test. The test reads them with a SharedArray. See `src/configurations.ts`.
- *
- * k6 can write only the files that `handleSummary()` returns, so `setup()` loads the configurations and `handleSummary()` writes them.
+ * Writes the event configurations to CONFIGURATIONS_FILE. k6 can write only the files that `handleSummary()` returns.
  *
  * Run before a test:
  *   k6 run -e CONFIGURATIONS_FILE=/tmp/configurations.json dist/configurations.js
@@ -19,7 +17,7 @@ export function setup() {
   const { token } = authenticate(
     config.gatewayUrl,
     config.username,
-    config.password,
+    config.password
   );
   const configurations = getEventConfigurations(token);
   if (!configurations?.length) {

@@ -46,7 +46,6 @@ export const productionThresholds = {
 // ─── Smoke thresholds (relaxed — validates connectivity, not perf) ─────────────
 
 export const smokeThresholds = {
-  // Only the requests of the scenario. The requests of setup() are slow. See tests/smoke.ts.
   "http_req_duration{phase:smoke}": ["p(95)<5000"],
   http_req_failed: ["rate<0.01"],
 };
