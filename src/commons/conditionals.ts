@@ -11,7 +11,7 @@ import type {
 } from "@opencrvs/toolkit/events";
 import { isEqual, type JSONSchema, matchesSchema } from "./schema";
 
-export type FormValues = {
+type FormValues = {
   declaration: ActionUpdate;
   annotation?: ActionUpdate;
 };

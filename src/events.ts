@@ -1,11 +1,4 @@
-/**
- * Event mix:
- *   EVENT_WEIGHTS: e.g. "birth=56,death=29,marriage=15". An event type that is not in the list gets no records.
- *   Without EVENT_WEIGHTS, the event types with "birth", "death" or "marriage" in their id get the annual volumes
- *   in the README. If no id matches, all event types get the same share.
- */
-
-import { firstName } from "./data";
+import { firstName, pickWeighted } from "./data";
 import type {
   ActionUpdate,
   UUID,
@@ -17,6 +10,7 @@ import {
   createHierarchyPicker,
   createVersionResolver,
   DeclarationTarget,
+  eventWeights,
   generateAnnotation,
   generateDeclaration,
   HierarchyPicker,
@@ -37,20 +31,11 @@ import { trimConfiguration } from "./trim";
 const LOCATIONS_PER_TYPE = 200;
 const LEAF_AREAS = 300;
 
-const README_VOLUMES: Array<[RegExp, number]> = [
-  [/birth/i, 1_358_989],
-  [/death/i, 701_884],
-  [/marriage/i, 371_825],
-];
-
-type EventWeights = Record<string, number>;
-
 export type EventSetup = {
   /** In the order of the shared configurations. */
   eventTypes: string[];
   /** Empty when the VUs read the shared configurations. */
   configurations: VersionedEventConfig[];
-  weights: EventWeights;
   areas: AreaRef[];
   locations: LocationRef[];
 };
@@ -96,46 +81,6 @@ function sampleAreas(areas: AreaRef[]): AreaRef[] {
   return [...kept.values()];
 }
 
-function parseWeights(value: string, eventTypes: string[]): EventWeights {
-  const weights: EventWeights = Object.fromEntries(
-    value.split(",").map((entry) => {
-      const [id, weight] = entry.split("=");
-      return [id.trim(), Number(weight)];
-    })
-  );
-
-  const unknown = Object.keys(weights).filter((id) => !eventTypes.includes(id));
-  if (unknown.length > 0) {
-    throw new Error(
-      `EVENT_WEIGHTS has unknown event types: ${unknown.join(", ")}. The known event types are: ${eventTypes.join(", ")}`
-    );
-  }
-
-  return weights;
-}
-
-function readmeWeights(eventTypes: string[]): EventWeights {
-  const weights: EventWeights = Object.fromEntries(
-    eventTypes.map((id) => [
-      id,
-      README_VOLUMES.find(([pattern]) => pattern.test(id))?.[1] ?? 0,
-    ])
-  );
-
-  return Object.values(weights).some((weight) => weight > 0)
-    ? weights
-    : Object.fromEntries(eventTypes.map((id) => [id, 1]));
-}
-
-function logEventMix(weights: EventWeights): void {
-  const total = Object.values(weights).reduce((sum, weight) => sum + weight, 0);
-  const shares = Object.entries(weights).map(
-    ([id, weight]) => `${id} ${Math.round((weight / total) * 100)}%`
-  );
-
-  console.log(`Event mix: ${shares.join(", ")}`);
-}
-
 /** Use it as the `setup()` of a test: `export const setup = loadEventSetup`. */
 export function loadEventSetup(): EventSetup {
   const { token } = authenticate(
@@ -154,10 +99,7 @@ export function loadEventSetup(): EventSetup {
 
   // A SharedArray is not an array, but Array.from() reads it.
   const eventTypes = Array.from(configurations, ({ id }) => id);
-  const weights = __ENV.EVENT_WEIGHTS
-    ? parseWeights(__ENV.EVENT_WEIGHTS, eventTypes)
-    : readmeWeights(eventTypes);
-  logEventMix(weights);
+  const weights = eventWeights(eventTypes);
 
   return {
     eventTypes,
@@ -166,7 +108,6 @@ export function loadEventSetup(): EventSetup {
       : configurations
           .filter(({ id }) => (weights[id] ?? 0) > 0)
           .map(trimConfiguration),
-    weights,
     areas: sampleAreas(areas),
     locations: sampleLocations(locations),
   };
@@ -180,7 +121,6 @@ type WeightedEvent = {
 
 type VUState = {
   events: WeightedEvent[];
-  totalWeight: number;
   hierarchy: HierarchyPicker;
 };
 
@@ -208,40 +148,27 @@ function getState(setup: EventSetup): VUState {
     return state;
   }
 
-  const events = versionResolvers(setup)
-    .map(([eventType, resolveVersion]) => ({
-      eventType,
-      weight: setup.weights[eventType] ?? 0,
-      resolveVersion,
-    }))
-    .filter(({ weight }) => weight > 0);
+  const weights = eventWeights(setup.eventTypes);
 
   state = {
-    events,
-    totalWeight: events.reduce((sum, { weight }) => sum + weight, 0),
+    events: versionResolvers(setup)
+      .map(([eventType, resolveVersion]) => ({
+        eventType,
+        weight: weights[eventType] ?? 0,
+        resolveVersion,
+      }))
+      .filter(({ weight }) => weight > 0),
     hierarchy: createHierarchyPicker(setup.areas, setup.locations),
   };
 
   return state;
 }
 
-function pickEvent({ events, totalWeight }: VUState): WeightedEvent {
-  let remaining = Math.random() * totalWeight;
-  for (const event of events) {
-    remaining -= event.weight;
-    if (remaining <= 0) {
-      return event;
-    }
-  }
-
-  return events[events.length - 1];
-}
-
 export function pickEventType(setup: EventSetup): string {
-  return pickEvent(getState(setup)).eventType;
+  return pickWeighted(getState(setup).events).eventType;
 }
 
-export type GeneratedRecord = {
+type GeneratedRecord = {
   declaration: ActionUpdate;
   declareAnnotation: ActionUpdate;
   registerAnnotation: ActionUpdate;
@@ -278,7 +205,7 @@ export function generateRecord(
   };
 }
 
-export type NameSearch = {
+type NameSearch = {
   eventType: string;
   fieldId: string;
   name: string;
@@ -286,7 +213,7 @@ export type NameSearch = {
 
 /** Returns `undefined` when the form of the event has no name field. */
 export function generateNameSearch(setup: EventSetup): NameSearch | undefined {
-  const { eventType, resolveVersion } = pickEvent(getState(setup));
+  const { eventType, resolveVersion } = pickWeighted(getState(setup).events);
   const { eventConfig } = resolveVersion(new Date());
   const nameField = getDeclarationFields(eventConfig).find(
     ({ type }) => type === "NAME"

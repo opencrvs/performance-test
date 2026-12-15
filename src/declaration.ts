@@ -44,12 +44,32 @@ function isUUID(value: unknown): value is UUID {
   return typeof value === "string" && UUID_PATTERN.test(value);
 }
 
-export type ConfigurationVersion = {
+type ConfigurationVersion = {
   versionId: string;
   eventConfig: EventConfig;
 };
 
 export type VersionResolver = (date: Date) => ConfigurationVersion;
+
+/** The annual volumes in the README. If no event type matches, all event types get the same share. */
+const README_VOLUMES: Array<[RegExp, number]> = [
+  [/birth/i, 1_358_989],
+  [/death/i, 701_884],
+  [/marriage/i, 371_825],
+];
+
+export function eventWeights(eventTypes: string[]): Record<string, number> {
+  const weights = Object.fromEntries(
+    eventTypes.map((id) => [
+      id,
+      README_VOLUMES.find(([pattern]) => pattern.test(id))?.[1] ?? 0,
+    ])
+  );
+
+  return Object.values(weights).some((weight) => weight > 0)
+    ? weights
+    : Object.fromEntries(eventTypes.map((id) => [id, 1]));
+}
 
 /** Copy of `resolveEffectiveVersion(configuration, date, "UTC")`. k6 has no `Intl`. */
 export function findVersionInEffect(
@@ -141,7 +161,7 @@ export function createHierarchyPicker(
 }
 
 /** A file in `fixtures/`. */
-export type SampleFile = {
+type SampleFile = {
   filename: string;
   type: string;
 };
@@ -201,6 +221,12 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** The country config checks each NID with MOSIP, and the test environment has no MOSIP. */
 const SKIPPED_OPTIONS = ["NATIONAL_ID"];
+
+/**
+ * Deduplication matches records only when their ID types are the same and their ID numbers match, or when an ID is missing.
+ * So all records get the same ID type, and a unique ID number. Then no record is a duplicate.
+ */
+const ID_TYPE = "PASSPORT";
 
 type FieldValueContext = {
   eventId: UUID;
@@ -283,6 +309,13 @@ function generateFieldValue(
       return fake.randomId();
     case "SELECT":
     case "RADIO_GROUP": {
+      if (
+        field.id.endsWith(".idType") &&
+        field.options.some(({ value }) => value === ID_TYPE)
+      ) {
+        return ID_TYPE;
+      }
+
       const options = field.options.filter(
         ({ value }) => !SKIPPED_OPTIONS.includes(value)
       );
@@ -294,7 +327,7 @@ function generateFieldValue(
     case "COUNTRY":
       return field.defaultValue ?? COUNTRY_CODE;
     case "TEXT":
-      return fake.word();
+      return fake.uniqueCode();
     case "TEXTAREA":
       return fake.sentence();
     case "NUMBER":
@@ -373,7 +406,7 @@ function getReferencedValue(
  * Whether the record has its DECLARE action when the conditionals are checked.
  * Some fields show only after the action, and some conditionals count days from it.
  */
-export type RecordState = "before-declare" | "declared";
+type RecordState = "before-declare" | "declared";
 
 export type DeclarationTarget = {
   eventId: UUID;

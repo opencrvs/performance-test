@@ -21,7 +21,7 @@ RUN yarn install && yarn build
 # xk6-output-elasticsearch v0.3.0 is its last release and needs k6 v0.49.0.
 FROM grafana/xk6:1.5.1 AS k6-builder
 WORKDIR /app
-RUN xk6 build v0.49.0 --verbose --with github.com/elastic/xk6-output-elasticsearch@v0.3.0
+RUN xk6 build v0.49.0 --with github.com/elastic/xk6-output-elasticsearch@v0.3.0
 RUN ls -la /app
 
 # Final image with k6 and test script

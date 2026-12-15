@@ -6,7 +6,7 @@
 import { readFileSync } from "fs";
 import { join } from "path";
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
-import { FileFieldValue } from "@opencrvs/toolkit/events";
+import type { FileFieldValue } from "@opencrvs/toolkit/events";
 import { SAMPLE_FILES } from "./declaration";
 
 export type RecordFile = {
@@ -14,11 +14,9 @@ export type RecordFile = {
   createdBy: string;
 };
 
-export type StoreFiles = (files: RecordFile[]) => Promise<void>;
-
 const PARALLEL_UPLOADS = 32;
 
-export function createFileStore(): StoreFiles {
+export function createFileStore(): (files: RecordFile[]) => Promise<void> {
   const bucket = process.env.S3_BUCKET ?? "ocrvs";
   const client = new S3Client({
     endpoint: process.env.S3_ENDPOINT ?? "http://localhost:3535",

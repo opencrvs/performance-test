@@ -62,6 +62,9 @@ const LAST_NAMES = [
   'Khumalo'
 ]
 
+/** Makes hundreds of names that are similar to the pools, but not the same. */
+const NAME_ENDINGS = ['', 'a', 'o', 'i', 'el', 'en', 'ie', 'ina', 'ani', 'son']
+
 const STREET_SUFFIXES = ['Street', 'Avenue', 'Road', 'Lane', 'Drive']
 const WORDS = ['lorem', 'ipsum', 'dolor', 'sit', 'amet', 'consectetur', 'elit']
 
@@ -69,6 +72,15 @@ const WORDS = ['lorem', 'ipsum', 'dolor', 'sit', 'amet', 'consectetur', 'elit']
 
 export function pick<T>(arr: readonly T[]): T {
   return arr[Math.floor(Math.random() * arr.length)]
+}
+
+export function pickWeighted<T extends { weight: number }>(items: T[]): T {
+  let remaining =
+    Math.random() * items.reduce((sum, { weight }) => sum + weight, 0)
+  return (
+    items.find(({ weight }) => (remaining -= weight) <= 0) ??
+    items[items.length - 1]
+  )
 }
 
 export function randInt(min: number, max: number): number {
@@ -103,9 +115,14 @@ export function randomId(): string {
   return String(randInt(1_000_000_000, 9_999_999_999))
 }
 
-export const firstName = () => pick(FIRST_NAMES)
-export const lastName = () => pick(LAST_NAMES)
-export const word = () => pick(WORDS)
+/** 60 random bits, so a value does not repeat in practice. */
+export function uniqueCode(): string {
+  return uuid().replace(/-/g, '').slice(0, 16).toUpperCase()
+}
+
+export const firstName = () => pick(FIRST_NAMES) + pick(NAME_ENDINGS)
+export const lastName = () => pick(LAST_NAMES) + pick(NAME_ENDINGS)
+const word = () => pick(WORDS)
 
 export function email(): string {
   return `${firstName()}.${lastName()}${randInt(0, 99)}@example.com`.toLowerCase()

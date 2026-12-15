@@ -23,17 +23,19 @@
 
 import { Pool } from "pg";
 import { randomUUID } from "crypto";
-import { createClient } from "@opencrvs/toolkit/api";
 import type {
   ActionUpdate,
   DeclarationActionType,
   UUID,
+  VersionedEventConfig,
 } from "@opencrvs/toolkit/events";
 import { createFileStore, RecordFile } from "./src/bucket";
+import { pickWeighted } from "./src/data";
 import {
   AreaRef,
   createHierarchyPicker,
   createVersionResolver,
+  eventWeights,
   generateAnnotation,
   generateDeclaration,
   getFileValues,
@@ -184,10 +186,15 @@ async function getToken(): Promise<string> {
   return token;
 }
 
-async function getEventConfigurations() {
-  const client = createClient(EVENTS_URL, `Bearer ${await getToken()}`);
+async function getEventConfigurations(): Promise<VersionedEventConfig[]> {
+  const input = encodeURIComponent(JSON.stringify({ "0": {} }));
+  const response = await fetch(
+    `${EVENTS_URL}/event.config.get?batch=1&input=${input}`,
+    { headers: { Authorization: `Bearer ${await getToken()}` } }
+  );
+  const [{ result }] = await response.json();
 
-  return client.event.config.get.query();
+  return result.data;
 }
 
 // ─── Action chain templates ──────────────────────────────────────────────────
@@ -420,7 +427,13 @@ async function main() {
     await pool.end();
     process.exit(1);
   }
-  const versionResolvers = configurations.map(createVersionResolver);
+  const weights = eventWeights(configurations.map(({ id }) => id));
+  const events = configurations
+    .map((configuration) => ({
+      resolveVersion: createVersionResolver(configuration),
+      weight: weights[configuration.id],
+    }))
+    .filter(({ weight }) => weight > 0);
   console.log(
     `📋 Loaded events: ${configurations.map(({ id }) => id).join(", ")}`
   );
@@ -494,7 +507,7 @@ async function main() {
 
         const baseDate = randomBaseDate();
 
-        const version = pick(versionResolvers)(baseDate);
+        const version = pickWeighted(events).resolveVersion(baseDate);
 
         // Insert event
         eventValues.push(
