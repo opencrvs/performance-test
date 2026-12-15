@@ -11,10 +11,11 @@ running OpenCRVS. To get the configurations, the generator logs in through the
 gateway. Then it calls `event.config.get` on the events service. Each record
 gets a random event from all the events in the configurations.
 
-- The job must run in the same namespace as OpenCRVS. The job uses the
-  addresses `http://gateway:7070` and `http://events:5555`, and these short
-  names resolve only in that namespace. The `data-generator.yml` workflow of
-  the infrastructure repository installs the chart with
+- The job must run in the same namespace as OpenCRVS. By default, the job uses
+  the addresses `http://gateway:7070` and `http://events:5555` (`env.gatewayUrl`
+  and `env.eventsUrl`), and these short names resolve only in that namespace.
+  The `data-generator.yml` workflow of the infrastructure repository installs
+  the chart with
   `--namespace "opencrvs-${ENV}"`.
 - The job logs in as the seeded user `r.flnrtzbz`, with the password `test`
   and the code `000000`.

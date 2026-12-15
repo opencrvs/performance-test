@@ -30,6 +30,9 @@ env:
   batchSize: 100
   sleepMs: 0
   count: 1000
+  # The short service names resolve only in the namespace of OpenCRVS.
+  gatewayUrl: http://gateway:7070
+  eventsUrl: http://events:5555
 resources: {}
 
 nodeSelector: {}

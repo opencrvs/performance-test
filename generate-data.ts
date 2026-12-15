@@ -18,6 +18,10 @@
  *   EVENTS_POSTGRES_URL  – default: postgres://events_app:app_password@localhost:5432/events
  *   BATCH_SIZE           – events per batch (default 100)
  *   SLEEP_MS             – pause between batches in ms (default 0)
+ *   GATEWAY_URL          – default: http://localhost:7070
+ *   EVENTS_URL           – default: http://localhost:5555
+ *   CRVS_USERNAME        – the user that reads the event configurations (default r.flnrtzbz)
+ *   CRVS_PASSWORD        – default: test
  *   S3_*                 – the bucket for the files of the records. See src/bucket.ts.
  *
  */
@@ -68,14 +72,13 @@ function parseMaxEvents(): number {
 
 const MAX_EVENTS = parseMaxEvents();
 
-// The job runs in the namespace of OpenCRVS, so the short service names
-// resolve.
-const GATEWAY_URL = "http://gateway:7070";
-const EVENTS_URL = "http://events:5555";
+// The same names and defaults as in src/config.ts of the k6 tests.
+const GATEWAY_URL = process.env.GATEWAY_URL ?? "http://localhost:7070";
+const EVENTS_URL = process.env.EVENTS_URL ?? "http://localhost:5555";
 
 /** A seeded user. Each user can read the event configurations. */
-const USERNAME = "r.flnrtzbz";
-const PASSWORD = "test";
+const USERNAME = process.env.CRVS_USERNAME ?? "r.flnrtzbz";
+const PASSWORD = process.env.CRVS_PASSWORD ?? "test";
 
 /** Test environments accept this code for two-factor authentication. */
 const VERIFICATION_CODE = "000000";

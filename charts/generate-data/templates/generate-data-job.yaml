@@ -46,6 +46,10 @@ spec:
               value: {{ .Values.env.batchSize | quote }}
             - name: SLEEP_MS
               value: {{ .Values.env.sleepMs | quote }}
+            - name: GATEWAY_URL
+              value: {{ .Values.env.gatewayUrl | quote }}
+            - name: EVENTS_URL
+              value: {{ .Values.env.eventsUrl | quote }}
             - name: S3_ENDPOINT
               value: {{ .Values.s3.endpoint | quote }}
             - name: S3_BUCKET
