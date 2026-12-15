@@ -186,10 +186,10 @@ async function getToken(): Promise<string> {
   return token;
 }
 
+
 async function getEventConfigurations(): Promise<VersionedEventConfig[]> {
-  const input = encodeURIComponent(JSON.stringify({ "0": {} }));
   const response = await fetch(
-    `${EVENTS_URL}/event.config.get?batch=1&input=${input}`,
+    `${EVENTS_URL}/event.config.get?batch=1&input=${encodeURIComponent("{}")}`,
     { headers: { Authorization: `Bearer ${await getToken()}` } }
   );
   const [{ result }] = await response.json();
