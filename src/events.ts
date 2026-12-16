@@ -34,6 +34,8 @@ export type EventSetup = {
   configurations: TrimmedEventConfig[];
   areas: AreaRef[];
   locations: LocationRef[];
+  /** The ID of the first name field of the form of each event type. An event type with no name field has no entry. */
+  nameFieldIds: Record<string, string>;
 };
 
 function sample<T>(items: T[], size: number): T[] {
@@ -77,6 +79,16 @@ function sampleAreas(areas: AreaRef[]): AreaRef[] {
   return [...kept.values()];
 }
 
+/** Finds the ID of the first name field in the version of the event that is in effect now. */
+function findNameFieldId(
+  configuration: TrimmedEventConfig
+): string | undefined {
+  const { eventConfig } = createVersionResolver(configuration)(new Date());
+
+  return getDeclarationFields(eventConfig).find(({ type }) => type === "NAME")
+    ?.id;
+}
+
 /** Use it as the `setup()` of a test: `export const setup = loadEventSetup`. */
 export function loadEventSetup(): EventSetup {
   const { token } = authenticate(
@@ -98,6 +110,17 @@ export function loadEventSetup(): EventSetup {
   const eventTypes = Array.from(configurations, ({ id }) => id);
   const weights = eventWeights(eventTypes);
 
+  const nameFieldIds: Record<string, string> = {};
+  for (const configuration of Array.from(configurations)) {
+    if ((weights[configuration.id] ?? 0) === 0) {
+      continue;
+    }
+    const fieldId = findNameFieldId(configuration);
+    if (fieldId) {
+      nameFieldIds[configuration.id] = fieldId;
+    }
+  }
+
   return {
     eventTypes,
     configurations: sharedConfigurations
@@ -107,6 +130,7 @@ export function loadEventSetup(): EventSetup {
           .map(trimConfiguration),
     areas: sampleAreas(areas),
     locations: sampleLocations(locations),
+    nameFieldIds,
   };
 }
 
@@ -210,13 +234,8 @@ type NameSearch = {
 
 /** Returns `undefined` when the form of the event has no name field. */
 export function generateNameSearch(setup: EventSetup): NameSearch | undefined {
-  const { eventType, resolveVersion } = pickWeighted(getState(setup).events);
-  const { eventConfig } = resolveVersion(new Date());
-  const nameField = getDeclarationFields(eventConfig).find(
-    ({ type }) => type === "NAME"
-  );
+  const { eventType } = pickWeighted(getState(setup).events);
+  const fieldId = setup.nameFieldIds[eventType];
 
-  return nameField
-    ? { eventType, fieldId: nameField.id, name: firstName() }
-    : undefined;
+  return fieldId ? { eventType, fieldId, name: firstName() } : undefined;
 }
