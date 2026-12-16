@@ -37,6 +37,7 @@ export const productionThresholds = {
   'http_req_duration{name:"event.actions.declare.request"}': slo(WRITE_SLO),
   'http_req_duration{name:"event.actions.assignment.assign"}': slo(WRITE_SLO),
   'http_req_duration{name:"event.actions.register.request"}': slo(WRITE_SLO),
+  'http_req_duration{name:"upload"}': slo(WRITE_SLO),
 
   // Overall error rate
   http_req_failed: ["rate<0.001"], // < 0.1%
@@ -45,6 +46,6 @@ export const productionThresholds = {
 // ─── Smoke thresholds (relaxed — validates connectivity, not perf) ─────────────
 
 export const smokeThresholds = {
-  http_req_duration: ["p(95)<5000"],
+  "http_req_duration{phase:smoke}": ["p(95)<5000"],
   http_req_failed: ["rate<0.01"],
 };

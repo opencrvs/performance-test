@@ -4,6 +4,14 @@ Goal of this helm chart is to provide developer and tester a way to run performa
 
 Helm chart creates one time kubernetes job to generate data.
 
+# What the job needs
+
+- The job reads the event configurations through the gateway and the events
+  service. Run the job in the namespace of OpenCRVS, or set `env.gatewayUrl`
+  and `env.eventsUrl`.
+- The job stores the files of the records in the bucket of the documents
+  service. Set `s3.endpoint` to the object store of the environment.
+
 # Values
 
 Create you own `values.yaml` using values.yaml as reference.
@@ -31,6 +39,7 @@ env:
 ```
 helm upgrade \
   --install \
+  --namespace opencrvs-<environment> \
   -f generate-data.yaml \
   generate-data-job chart/performance-test/
 ```

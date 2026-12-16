@@ -36,5 +36,7 @@ args: []
 
 k6_script: "smoke"
 
+configurations_file: /tmp/configurations.json
+
 k6_env_args:
   GATEWAY_URL: "http://opencrvs-gateway:3000"

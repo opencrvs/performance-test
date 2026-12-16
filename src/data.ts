@@ -1,6 +1,5 @@
 /**
- * Generates randomised tennis-club-membership declaration payloads.
- * Field names mirror those used in generate-data.ts (derived from the country config).
+ * Generates random values for declarations.
  *
  * No external libraries — uses only Math.random() so it works inside k6.
  */
@@ -63,100 +62,81 @@ const LAST_NAMES = [
   'Khumalo'
 ]
 
-const ROLES = [
-  'Registrar',
-  'Coach',
-  'Club President',
-  'Secretary',
-  'Treasurer'
-] as const
-const DEVICES = ['Mobile phone', 'Tablet', 'Desktop computer'] as const
-const HONORIFICS = ['Mr.', 'Mrs.', 'Ms.', 'Dr.'] as const
-const DURATION_UNITS = ['Hours', 'Days', 'Minutes'] as const
+/** Makes hundreds of names that are similar to the pools, but not the same. */
+const NAME_ENDINGS = ['', 'a', 'o', 'i', 'el', 'en', 'ie', 'ina', 'ani', 'son']
+
+const STREET_SUFFIXES = ['Street', 'Avenue', 'Road', 'Lane', 'Drive']
+const WORDS = ['lorem', 'ipsum', 'dolor', 'sit', 'amet', 'consectetur', 'elit']
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function pick<T>(arr: readonly T[]): T {
+export function pick<T>(arr: readonly T[]): T {
   return arr[Math.floor(Math.random() * arr.length)]
 }
 
-function randInt(min: number, max: number): number {
+export function pickWeighted<T extends { weight: number }>(items: T[]): T {
+  let remaining =
+    Math.random() * items.reduce((sum, { weight }) => sum + weight, 0)
+  return (
+    items.find(({ weight }) => (remaining -= weight) <= 0) ??
+    items[items.length - 1]
+  )
+}
+
+export function randInt(min: number, max: number): number {
   return Math.floor(Math.random() * (max - min + 1)) + min
 }
 
-/** Returns a date string (YYYY-MM-DD) for an age between min and max years. */
-function randomDOB(minAge = 5, maxAge = 90): string {
-  const now = new Date()
-  const year = now.getFullYear() - randInt(minAge, maxAge)
-  const month = String(randInt(1, 12)).padStart(2, '0')
-  const day = String(randInt(1, 28)).padStart(2, '0')
-  return `${year}-${month}-${day}`
+export function chance(probability: number): boolean {
+  return Math.random() < probability
 }
 
-function randomTime(): string {
+export function digits(length: number): string {
+  return Array.from({ length }, () => randInt(0, 9)).join('')
+}
+
+const UUID_TEMPLATE = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'
+const UUID_PLACEHOLDER_PATTERN = /[xy]/g
+const HYPHEN_PATTERN = /-/g
+
+export function uuid(): string {
+  return UUID_TEMPLATE.replace(UUID_PLACEHOLDER_PATTERN, (c) =>
+    (c === 'x' ? randInt(0, 15) : randInt(8, 11)).toString(16)
+  )
+}
+
+export function dateBetween(from: Date, to: Date): Date {
+  return new Date(
+    from.getTime() + Math.random() * (to.getTime() - from.getTime())
+  )
+}
+
+export function randomTime(): string {
   return `${String(randInt(0, 23)).padStart(2, '0')}:${String(randInt(0, 59)).padStart(2, '0')}`
 }
 
-function randomId(): string {
+export function randomId(): string {
   return String(randInt(1_000_000_000, 9_999_999_999))
 }
 
-// ─── Types ────────────────────────────────────────────────────────────────────
-
-export interface TennisClubDeclaration {
-  'applicant.name': { firstname: string; middlename: string; surname: string }
-  'applicant.dob': string
-  'applicant.tob': string
-  'applicant.registrationDuration': { unit: string; numericValue: number }
-  // senior-pass page is shown when applicant is 60+ years old
-  'senior-pass.id'?: string
-  'recommender.name': { firstname: string; middlename: string; surname: string }
-  'recommender.id': string
-  'recommender.none': false
-  'recommender.role': string
-  'recommender.device': string
-  'recommender.fullHonorificName': string
-  'recommender2.id': string
+/** 60 random bits, so a value does not repeat in practice. */
+export function uniqueCode(): string {
+  return uuid().replace(HYPHEN_PATTERN, '').slice(0, 16).toUpperCase()
 }
 
-// ─── Generator ────────────────────────────────────────────────────────────────
+export const firstName = () => pick(FIRST_NAMES) + pick(NAME_ENDINGS)
+export const lastName = () => pick(LAST_NAMES) + pick(NAME_ENDINGS)
+const word = () => pick(WORDS)
 
-export function generateDeclaration(): TennisClubDeclaration {
-  const firstName = pick(FIRST_NAMES)
-  const surname = pick(LAST_NAMES)
+export function email(): string {
+  return `${firstName()}.${lastName()}${randInt(0, 99)}@example.com`.toLowerCase()
+}
 
-  const recFirst = pick(FIRST_NAMES)
-  const recSurname = pick(LAST_NAMES)
-  const recRole = pick(ROLES)
+export function street(): string {
+  return `${lastName()} ${pick(STREET_SUFFIXES)}`
+}
 
-  const dob = randomDOB(5, 90)
-
-  // Mirror the server's conditional: senior-pass section is shown when DOB is
-  // more than (365 * 60 + 15) days in the past.
-  const seniorThreshold = new Date()
-  seniorThreshold.setDate(seniorThreshold.getDate() - (365 * 60 + 15))
-  const seniorPass: Pick<TennisClubDeclaration, 'senior-pass.id'> =
-    new Date(dob) < seniorThreshold ? { 'senior-pass.id': randomId() } : {}
-
-  return {
-    'applicant.name': { firstname: firstName, middlename: '', surname },
-    'applicant.dob': dob,
-    'applicant.tob': randomTime(),
-    'applicant.registrationDuration': {
-      unit: pick(DURATION_UNITS),
-      numericValue: randInt(1, 72)
-    },
-    'recommender.name': {
-      firstname: recFirst,
-      middlename: '',
-      surname: recSurname
-    },
-    ...seniorPass,
-    'recommender.id': randomId(),
-    'recommender.none': false,
-    'recommender.role': recRole,
-    'recommender.device': pick(DEVICES),
-    'recommender.fullHonorificName': `${pick(HONORIFICS)} ${recFirst} ${recSurname}`,
-    'recommender2.id': randomId()
-  }
+export function sentence(): string {
+  const text = Array.from({ length: randInt(3, 10) }, word).join(' ')
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`
 }

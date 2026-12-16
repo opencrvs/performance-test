@@ -1,21 +1,18 @@
 import http from "k6/http";
 import { check } from "k6";
-import { randomBytes } from "k6/crypto";
 import { config } from "./config";
-import type { TennisClubDeclaration } from "./data";
-
-function uuidv4(): string {
-  const b = new Uint8Array(randomBytes(16));
-  b[6] = (b[6] & 0x0f) | 0x40;
-  b[8] = (b[8] & 0x3f) | 0x80;
-  const h = Array.from(b)
-    .map((x) => x.toString(16).padStart(2, "0"))
-    .join("");
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(
-    16,
-    20
-  )}-${h.slice(20)}`;
-}
+import { uuid } from "./data";
+import type {
+  ActionUpdate,
+  UUID,
+  VersionedEventConfig,
+} from "@opencrvs/toolkit/events";
+import {
+  type AreaRef,
+  getFileValues,
+  type LocationRef,
+  SAMPLE_FILES,
+} from "./declaration";
 
 // ─── tRPC helpers ─────────────────────────────────────────────────────────────
 
@@ -53,7 +50,7 @@ function call(token: string, procedure: string, input: object) {
  * tRPC query (GET).
  * Wire format: GET {eventsUrl}/{procedure}?batch=1&input=<encoded>
  */
-function query(token: string, procedure: string, input: object | string) {
+function query(token: string, procedure: string, input?: object | string) {
   const encoded = encodeURIComponent(JSON.stringify({ "0": input }));
   const res = http.get(
     `${config.eventsUrl}/${procedure}?batch=1&input=${encoded}`,
@@ -83,14 +80,15 @@ function unwrap<T>(res: ReturnType<typeof http.post>): T | null {
 // ─── Event CRUD ───────────────────────────────────────────────────────────────
 
 export interface EventRef {
-  id: string;
+  id: UUID;
+  type: string;
   trackingId: string;
 }
 
-export function createEvent(token: string): EventRef | null {
+export function createEvent(token: string, type: string): EventRef | null {
   const res = call(token, "event.create", {
-    transactionId: uuidv4(),
-    type: "tennis-club-membership",
+    transactionId: uuid(),
+    type,
   });
   return unwrap<EventRef>(res);
 }
@@ -105,6 +103,24 @@ export function findUser(token: string, userId: string): unknown {
   return unwrap<unknown>(res);
 }
 
+export function getEventConfigurations(
+  token: string
+): VersionedEventConfig[] | null {
+  return unwrap<VersionedEventConfig[]>(query(token, "event.config.get"));
+}
+
+export function listLocations(token: string): LocationRef[] | null {
+  return unwrap<LocationRef[]>(
+    query(token, "locations.list", { isActive: true })
+  );
+}
+
+export function listAdministrativeAreas(token: string): AreaRef[] | null {
+  return unwrap<AreaRef[]>(
+    query(token, "administrativeAreas.list", { isActive: true })
+  );
+}
+
 // ─── Search operations ────────────────────────────────────────────────────────
 
 export interface SearchResult {
@@ -112,11 +128,13 @@ export interface SearchResult {
   total: number;
 }
 
-const EVENT_TYPE = "tennis-club-membership";
-
-function search(token: string, clause: object): SearchResult | null {
+function search(
+  token: string,
+  eventType: string,
+  clause: object
+): SearchResult | null {
   const res = call(token, "event.search", {
-    query: { type: "and", clauses: [{ eventType: EVENT_TYPE, ...clause }] },
+    query: { type: "and", clauses: [{ eventType, ...clause }] },
     limit: 10,
     offset: 0,
   });
@@ -125,63 +143,66 @@ function search(token: string, clause: object): SearchResult | null {
 
 export function searchByTrackingId(
   token: string,
+  eventType: string,
   trackingId: string
 ): SearchResult | null {
-  return search(token, { trackingId: { type: "exact", term: trackingId } });
-}
-
-/** BRN = registration number assigned at the REGISTERED step. */
-export function searchByBRN(token: string, brn: string): SearchResult | null {
-  return search(token, {
-    "legalStatuses.REGISTERED.registrationNumber": { type: "exact", term: brn },
+  return search(token, eventType, {
+    trackingId: { type: "exact", term: trackingId },
   });
 }
 
-/** Fuzzy match on applicant first/surname (tennis-club proxy for name search). */
-export function searchByName(token: string, name: string): SearchResult | null {
-  return search(token, {
-    data: { "applicant.name": { type: "fuzzy", term: name } },
-  });
-}
-
-/** Exact match on recommender.id (tennis-club proxy for NID). */
-export function searchByNID(token: string, nid: string): SearchResult | null {
-  return search(token, {
-    data: { "recommender.id": { type: "exact", term: nid } },
-  });
-}
-
-/** Exact DoB + fuzzy name (tennis-club proxy for DoB-and-name search). */
-export function searchByDoBAndName(
+/** Fuzzy match on a name field, e.g. child.name. */
+export function searchByName(
   token: string,
-  dob: string,
+  eventType: string,
+  fieldId: string,
   name: string
 ): SearchResult | null {
-  return search(token, {
-    data: {
-      "applicant.dob": { type: "exact", term: dob },
-      "applicant.name": { type: "fuzzy", term: name },
-    },
+  return search(token, eventType, {
+    data: { [fieldId]: { type: "fuzzy", term: name } },
   });
 }
 
-export type EventStatus =
-  | "CREATED"
-  | "NOTIFIED"
-  | "DECLARED"
-  | "REGISTERED"
-  | "ARCHIVED";
+// ─── Files ────────────────────────────────────────────────────────────────────
 
-export function searchByStatus(
-  token: string,
-  status: EventStatus
-): SearchResult | null {
-  return search(token, { status: { type: "exact", term: status } });
-}
+const sampleBytes = new Map(
+  SAMPLE_FILES.map(({ filename }) => [
+    filename,
+    open(`../fixtures/${filename}`, "b"),
+  ])
+);
 
-/** flag — e.g. 'rejected', 'incomplete', 'correction-requested', 'potential-duplicate'. */
-export function searchByFlag(token: string, flag: string): SearchResult | null {
-  return search(token, { flags: { anyOf: [flag] } });
+/** The documents service stores a file at `{path}{transactionId}.{extension}`. */
+export function uploadFiles(token: string, ...values: ActionUpdate[]): void {
+  for (const file of values.flatMap(getFileValues)) {
+    const bytes = sampleBytes.get(file.originalFilename);
+    if (!bytes) {
+      throw new Error(`There is no sample file ${file.originalFilename}`);
+    }
+
+    const name = file.path.split("/").pop() ?? "";
+    const res = http.post(
+      `${config.gatewayUrl}/upload`,
+      {
+        file: http.file(bytes, file.originalFilename, file.type),
+        transactionId: name.slice(0, name.lastIndexOf(".")),
+        path: file.path.slice(0, file.path.length - name.length),
+      },
+      {
+        headers: { Authorization: `Bearer ${token}` },
+        tags: { name: "upload" },
+      }
+    );
+    const ok = check(res, {
+      "upload: stored at the path of the value": (r) =>
+        r.status === 200 && r.body === file.path,
+    });
+    if (!ok) {
+      console.error(
+        `upload ${res.status}: ${String(res.body).substring(0, 300)}`
+      );
+    }
+  }
 }
 
 // ─── Actions ──────────────────────────────────────────────────────────────────
@@ -189,12 +210,14 @@ export function searchByFlag(token: string, flag: string): SearchResult | null {
 export function declareEvent(
   token: string,
   eventId: string,
-  declaration: TennisClubDeclaration
+  declaration: ActionUpdate,
+  annotation: ActionUpdate
 ): void {
   call(token, "event.actions.declare.request", {
     eventId,
-    transactionId: uuidv4(),
+    transactionId: uuid(),
     declaration,
+    annotation,
     waitFor: false,
   });
 }
@@ -207,7 +230,7 @@ export function assignEvent(
   call(token, "event.actions.assignment.assign", {
     type: "ASSIGN",
     eventId,
-    transactionId: uuidv4(),
+    transactionId: uuid(),
     assignedTo,
     declaration: {},
     waitFor: false,
@@ -217,13 +240,15 @@ export function assignEvent(
 export function registerEvent(
   token: string,
   eventId: string,
-  declaration: TennisClubDeclaration
+  declaration: ActionUpdate,
+  annotation: ActionUpdate
 ): void {
   call(token, "event.actions.register.request", {
     type: "REGISTER",
     eventId,
-    transactionId: uuidv4(),
+    transactionId: uuid(),
     declaration,
+    annotation,
     waitFor: false,
   });
 }

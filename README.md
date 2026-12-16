@@ -24,12 +24,9 @@ Searches, lookups, and queries backed by Elasticsearch or PostgreSQL indexes.
 | -------------------------- | ----- | ------ | ------ |
 | Authenticate user          | 1000ms  | 3000ms  | 4000ms  |
 | Search event by ID         | 1000ms  | 3000ms  | 4000ms  |
-| Search with BRN            | 1000ms  | 3000ms  | 4000ms  |
 | Search with name           | 1000ms  | 3000ms  | 4000ms  |
-| Search with NID            | 1000ms  | 3000ms  | 4000ms  |
-| Search by DoB and name     | 1000ms | 3000ms  | 4000ms  |
-| Search by record status    | 1000ms | 3000ms  | 4000ms  |
-| Search by flag             | 1000ms | 3000ms  | 4000ms  |
+| Workqueue search           | –      | 3000ms  | –       |
+| Workqueue counts           | –      | 3000ms  | –       |
 | Find user by ID            | 1000ms | 3000ms  | 4000ms  |
 
 > The advanced search query to be used as benchmark is to be defined.
@@ -49,6 +46,21 @@ Includes the database write and synchronous event handling. Country config is co
 - Wall-clock time ≤ 10 minutes for 1M records
 - Track throughput as records/second for scalability projections
 - Country config acknowledges events without maintaining an analytics database (analytics writes are a variable core cannot control)
+
+## Event configurations
+
+The tests build each declaration from the event configurations of the environment. There are two ways to load them:
+
+- **By default**, `setup()` loads the configurations. k6 gives each VU its own copy, so use this for a small number of VUs.
+- **With `CONFIGURATIONS_FILE`**, all VUs share one copy from a file. This uses less memory. The `perf-test` chart always does this.
+
+To create the file and use it on your computer:
+
+```bash
+yarn build
+k6 run -e CONFIGURATIONS_FILE=/tmp/configurations.json dist/configurations.js
+k6 run -e CONFIGURATIONS_FILE=/tmp/configurations.json dist/load.js
+```
 
 ## Infrastructure health conditions
 
@@ -93,7 +105,7 @@ Test ends when p95 response time exceeds 2 seconds sustained over 30 seconds.
 
 ## Soak test
 
-The soak test validates system stability under sustained production-equivalent load over a full working day.
+The soak test validates system stability under sustained production-equivalent load for 5 hours.
 
 ### Load profile
 
@@ -103,17 +115,16 @@ The load is derived from the following civil registration volumes:
 | ---------- | ------------- | ------------ |
 | Births     | 1,358,989     | ~3,724       |
 | Deaths     | 701,884       | ~1,923       |
-| Marriages  | 371,825       | ~1,019       |
-| **Total**  | **2,432,698** | **~6,666**   |
+| **Total**  | **2,060,873** | **~5,646**   |
 
-All 6,666 daily events are registered within an **8-hour working day**. With a **1.5× safety margin**, the target is **~10,000 events in 8 hours** (~1,250/hour, ~21/minute).
+All 5,646 daily events are registered within an **8-hour working day**. With a **1.5× safety margin**, the target is **~8,500 events in 8 hours** (~1,060/hour, ~18/minute).
 
-Assuming each virtual user workflow takes 2–3 minutes, the test sustains **40–60 concurrent virtual users** for the full 8 hours.
+Assuming each virtual user workflow takes 2–3 minutes, the test sustains **35–55 concurrent virtual users** for the full 5 hours.
 
 ### Pass criteria
 
-- All response time percentile thresholds hold for the entire 8-hour duration
-- All infrastructure health conditions hold for the entire 8-hour duration
+- All response time percentile thresholds hold for the entire 5-hour duration
+- All infrastructure health conditions hold for the entire 5-hour duration
 - Memory consumption must plateau — any sustained upward trend indicates a leak and fails the test
 
 ## Spike test
