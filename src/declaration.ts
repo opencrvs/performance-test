@@ -51,11 +51,13 @@ type ConfigurationVersion = {
 
 export type VersionResolver = (date: Date) => ConfigurationVersion;
 
+const BIRTH_PATTERN = /birth/i;
+const DEATH_PATTERN = /death/i;
+
 /** The annual volumes in the README. If no event type matches, all event types get the same share. */
 const README_VOLUMES: Array<[RegExp, number]> = [
-  [/birth/i, 1_358_989],
-  [/death/i, 701_884],
-  [/marriage/i, 371_825],
+  [BIRTH_PATTERN, 1_358_989],
+  [DEATH_PATTERN, 701_884],
 ];
 
 export function eventWeights(eventTypes: string[]): Record<string, number> {

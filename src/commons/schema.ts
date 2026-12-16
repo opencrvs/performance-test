@@ -30,6 +30,12 @@ type ConditionalAction = {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+export const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** A JSON pointer writes "/" as "~1" and "~" as "~0". */
+const ESCAPED_SLASH_PATTERN = /~1/g;
+const ESCAPED_TILDE_PATTERN = /~0/g;
+
 const ANNOTATIONS = new Set([
   "$id",
   "$schema",
@@ -101,7 +107,11 @@ function hasType(data: unknown, type: string): boolean {
 function readPointer(root: unknown, segments: string[]): unknown {
   return segments
     .filter((segment) => segment !== "")
-    .map((segment) => segment.replace(/~1/g, "/").replace(/~0/g, "~"))
+    .map((segment) =>
+      segment
+        .replace(ESCAPED_SLASH_PATTERN, "/")
+        .replace(ESCAPED_TILDE_PATTERN, "~")
+    )
     .reduce<unknown>(
       (current, segment) => (isObject(current) ? current[segment] : undefined),
       root
@@ -122,7 +132,7 @@ function resolveDataReference(reference: string, { root, path }: Location) {
 }
 
 function isDate(value: string): boolean {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  const match = DATE_PATTERN.exec(value);
   if (!match) {
     return false;
   }

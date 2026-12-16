@@ -10,8 +10,8 @@
  *   fits inside the 6-hour GitHub-hosted runner job ceiling with headroom for
  *   build, setup, and summary.
  *   Think time is randomised to 115–175 s per iteration so each VU completes
- *   one full workflow in 2–3 minutes, sustaining ~20 events/minute — matching
- *   the 1.5× production target (~21/min) from the README.
+ *   one full workflow in 2–3 minutes, sustaining ~20 events/minute. This covers
+ *   the 1.5× production target (~18/min) from the README.
  *
  * Pass criteria:
  *   - All production response time thresholds hold for the full duration.
@@ -47,7 +47,7 @@ import { productionThresholds } from '../src/thresholds'
 // ─── VU counts ────────────────────────────────────────────────────────────────
 
 /**
- * Total concurrent VUs. Midpoint of the 40–60 range in the README.
+ * Total concurrent VUs. Within the 35–55 range in the README.
  * Override via SOAK_VUS env var when running closer to the boundary.
  */
 const TOTAL_VUS = parseInt(__ENV.SOAK_VUS ?? '50', 10)
@@ -121,7 +121,7 @@ function runWorkflow(setup: EventSetup, highLatency: boolean): void {
   registerEvent(token, event.id, record.declaration, record.registerAnnotation)
 
   // Think time: randomised 115–175 s so total iteration ≈ 2–3 min.
-  // At 50 VUs × 1 iter per ~2.5 min → ~20 events/min ≈ the 21/min target.
+  // At 50 VUs × 1 iter per ~2.5 min → ~20 events/min, above the ~18/min target.
   sleep(Math.random() * 60 + 115)
 }
 

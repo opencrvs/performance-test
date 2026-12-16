@@ -9,7 +9,12 @@ import type {
   FormConfig,
   PageConfig,
 } from "@opencrvs/toolkit/events";
-import { isEqual, type JSONSchema, matchesSchema } from "./schema";
+import {
+  DATE_PATTERN,
+  isEqual,
+  type JSONSchema,
+  matchesSchema,
+} from "./schema";
 
 type FormValues = {
   declaration: ActionUpdate;
@@ -53,9 +58,7 @@ function buildParameters(form: FormValues, context: FormContext) {
 
         const asOf = value.asOfDateRef ? values[value.asOfDateRef] : undefined;
         const asOfDate =
-          typeof asOf === "string" && /^\d{4}-\d{2}-\d{2}$/.test(asOf)
-            ? asOf
-            : now;
+          typeof asOf === "string" && DATE_PATTERN.test(asOf) ? asOf : now;
 
         return [key, { age: value.age, dob: ageToDate(value.age, asOfDate) }];
       })

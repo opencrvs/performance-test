@@ -95,8 +95,12 @@ export function digits(length: number): string {
   return Array.from({ length }, () => randInt(0, 9)).join('')
 }
 
+const UUID_TEMPLATE = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'
+const UUID_PLACEHOLDER_PATTERN = /[xy]/g
+const HYPHEN_PATTERN = /-/g
+
 export function uuid(): string {
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) =>
+  return UUID_TEMPLATE.replace(UUID_PLACEHOLDER_PATTERN, (c) =>
     (c === 'x' ? randInt(0, 15) : randInt(8, 11)).toString(16)
   )
 }
@@ -117,7 +121,7 @@ export function randomId(): string {
 
 /** 60 random bits, so a value does not repeat in practice. */
 export function uniqueCode(): string {
-  return uuid().replace(/-/g, '').slice(0, 16).toUpperCase()
+  return uuid().replace(HYPHEN_PATTERN, '').slice(0, 16).toUpperCase()
 }
 
 export const firstName = () => pick(FIRST_NAMES) + pick(NAME_ENDINGS)
