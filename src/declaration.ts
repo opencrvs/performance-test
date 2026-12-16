@@ -9,14 +9,12 @@ import type {
   ActionUpdate,
   DeclarationActionType,
   DocumentPath,
-  EventConfig,
   FieldConfig,
   FieldReference,
   FieldUpdateValue,
   FileFieldValue,
   FileFieldWithOptionValue,
   UUID,
-  VersionedEventConfig,
 } from "@opencrvs/toolkit/events";
 import {
   type FormContext,
@@ -24,6 +22,7 @@ import {
   omitHiddenPaginatedFields,
 } from "./commons/conditionals";
 import {
+  type EventForm,
   flattenFieldReference,
   getActionReviewFields,
   getDeclaration,
@@ -32,7 +31,8 @@ import {
   isFieldReference,
   isFileFieldValue,
   isFileFieldWithOptionValue,
-  toEventConfig,
+  type TrimmedEventConfig,
+  type TrimmedEventConfigVersion,
 } from "./commons/form";
 
 const COUNTRY_CODE = "FAR";
@@ -46,7 +46,7 @@ function isUUID(value: unknown): value is UUID {
 
 type ConfigurationVersion = {
   versionId: string;
-  eventConfig: EventConfig;
+  eventConfig: EventForm;
 };
 
 export type VersionResolver = (date: Date) => ConfigurationVersion;
@@ -75,20 +75,24 @@ export function eventWeights(eventTypes: string[]): Record<string, number> {
 
 /** Copy of `resolveEffectiveVersion(configuration, date, "UTC")`. k6 has no `Intl`. */
 export function findVersionInEffect(
-  configuration: VersionedEventConfig,
+  configuration: TrimmedEventConfig,
   date: Date
-): VersionedEventConfig["versions"][number] | undefined {
+): TrimmedEventConfigVersion | undefined {
   const day = date.toISOString().slice(0, 10);
 
   return configuration.versions
     .filter(({ effectiveFrom }) => effectiveFrom <= day)
-    .reduce<
-      VersionedEventConfig["versions"][number] | undefined
-    >((latest, version) => (!latest || version.effectiveFrom >= latest.effectiveFrom ? version : latest), undefined);
+    .reduce<TrimmedEventConfigVersion | undefined>(
+      (latest, version) =>
+        !latest || version.effectiveFrom >= latest.effectiveFrom
+          ? version
+          : latest,
+      undefined
+    );
 }
 
 export function createVersionResolver(
-  configuration: VersionedEventConfig
+  configuration: TrimmedEventConfig
 ): VersionResolver {
   const versionsById = new Map<string, ConfigurationVersion>();
 
@@ -107,7 +111,11 @@ export function createVersionResolver(
 
     const resolved = {
       versionId: version.id,
-      eventConfig: toEventConfig(configuration, version),
+      eventConfig: {
+        id: configuration.id,
+        dateOfEvent: version.dateOfEvent,
+        actions: version.actions,
+      },
     };
     versionsById.set(version.id, resolved);
 
@@ -298,7 +306,7 @@ function generateFieldValue(
     }
     case "AGE":
       return {
-        age: fake.randInt(18, 70),
+        age: fake.randInt(MIN_AGE_AT_EVENT_YEARS, MAX_AGE_AT_EVENT_YEARS),
         asOfDateRef: field.configuration?.asOfDate?.$$field,
       };
     case "TIME":

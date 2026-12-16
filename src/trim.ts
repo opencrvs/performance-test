@@ -1,6 +1,9 @@
 /** NOTE: Do not import `src/configurations.ts`. `tests/configurations.ts` uses this module before CONFIGURATIONS_FILE exists. */
 
-import type { VersionedEventConfig } from "@opencrvs/toolkit/events";
+import type {
+  TrimmedEventConfig,
+  TrimmedEventConfigVersion,
+} from "./commons/form";
 import { findVersionInEffect } from "./declaration";
 
 const FILLED_ACTIONS: string[] = ["DECLARE", "REGISTER"];
@@ -32,8 +35,8 @@ function withoutUnusedParts(value: unknown): unknown {
 }
 
 function currentVersion(
-  configuration: VersionedEventConfig
-): VersionedEventConfig["versions"] {
+  configuration: TrimmedEventConfig
+): TrimmedEventConfigVersion[] {
   const current = findVersionInEffect(configuration, new Date());
 
   return current ? [current] : [];
@@ -41,8 +44,8 @@ function currentVersion(
 
 /** Keeps only the parts of a configuration that the records use, so that each VU uses less memory. */
 export function trimConfiguration(
-  configuration: VersionedEventConfig
-): VersionedEventConfig {
+  configuration: TrimmedEventConfig
+): TrimmedEventConfig {
   return withoutUnusedParts({
     id: configuration.id,
     versions: currentVersion(configuration).map(
@@ -53,5 +56,5 @@ export function trimConfiguration(
         actions: actions.filter(({ type }) => FILLED_ACTIONS.includes(type)),
       })
     ),
-  }) as VersionedEventConfig;
+  }) as TrimmedEventConfig;
 }

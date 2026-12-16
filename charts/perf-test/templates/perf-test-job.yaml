@@ -29,7 +29,7 @@ spec:
           {{- else }}
           {{- $env := printf "-e %s" (printf "CONFIGURATIONS_FILE=%s" .Values.configurations_file | squote) }}
           {{- range $k, $v := .Values.k6_env_args }}
-          {{- $env = printf "%s -e %s" $env (printf "%s=%s" $k $v | squote) }}
+          {{- $env = printf "%s -e %s" $env (printf "%s=%v" $k $v | squote) }}
           {{- end }}
           command: ["sh", "-c"]
           args:

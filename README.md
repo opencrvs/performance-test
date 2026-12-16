@@ -24,12 +24,9 @@ Searches, lookups, and queries backed by Elasticsearch or PostgreSQL indexes.
 | -------------------------- | ----- | ------ | ------ |
 | Authenticate user          | 1000ms  | 3000ms  | 4000ms  |
 | Search event by ID         | 1000ms  | 3000ms  | 4000ms  |
-| Search with BRN            | 1000ms  | 3000ms  | 4000ms  |
 | Search with name           | 1000ms  | 3000ms  | 4000ms  |
-| Search with NID            | 1000ms  | 3000ms  | 4000ms  |
-| Search by DoB and name     | 1000ms | 3000ms  | 4000ms  |
-| Search by record status    | 1000ms | 3000ms  | 4000ms  |
-| Search by flag             | 1000ms | 3000ms  | 4000ms  |
+| Workqueue search           | –      | 3000ms  | –       |
+| Workqueue counts           | –      | 3000ms  | –       |
 | Find user by ID            | 1000ms | 3000ms  | 4000ms  |
 
 > The advanced search query to be used as benchmark is to be defined.
@@ -49,6 +46,21 @@ Includes the database write and synchronous event handling. Country config is co
 - Wall-clock time ≤ 10 minutes for 1M records
 - Track throughput as records/second for scalability projections
 - Country config acknowledges events without maintaining an analytics database (analytics writes are a variable core cannot control)
+
+## Event configurations
+
+The tests build each declaration from the event configurations of the environment. There are two ways to load them:
+
+- **By default**, `setup()` loads the configurations. k6 gives each VU its own copy, so use this for a small number of VUs.
+- **With `CONFIGURATIONS_FILE`**, all VUs share one copy from a file. This uses less memory. The `perf-test` chart always does this.
+
+To create the file and use it on your computer:
+
+```bash
+yarn build
+k6 run -e CONFIGURATIONS_FILE=/tmp/configurations.json dist/configurations.js
+k6 run -e CONFIGURATIONS_FILE=/tmp/configurations.json dist/load.js
+```
 
 ## Infrastructure health conditions
 

@@ -92,8 +92,11 @@ function isFieldVisible(
     ({ type }) => type === "SHOW"
   );
 
-  return showRules.every(({ conditional }) =>
-    isConditionMet(conditional as JSONSchema, form, context)
+  return (
+    showRules.length === 0 ||
+    showRules.some(({ conditional }) =>
+      isConditionMet(conditional as JSONSchema, form, context)
+    )
   );
 }
 

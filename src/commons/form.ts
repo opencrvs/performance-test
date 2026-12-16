@@ -12,28 +12,21 @@ import type {
 
 type EventConfigVersion = VersionedEventConfig["versions"][number];
 
-/** Copy of `toEventConfig` in `EventConfig.ts`. */
-export function toEventConfig(
-  config: VersionedEventConfig,
-  version: EventConfigVersion
-): EventConfig {
-  const {
-    id: _id,
-    label: _label,
-    effectiveFrom: _effectiveFrom,
-    ...fields
-  } = version;
+/** The parts of an event configuration that the records use. */
+export type TrimmedEventConfig = Pick<VersionedEventConfig, "id"> & {
+  versions: TrimmedEventConfigVersion[];
+};
 
-  return {
-    ...fields,
-    id: config.id,
-    label: config.label,
-    advancedSearch: config.advancedSearch,
-  } as EventConfig;
-}
+export type TrimmedEventConfigVersion = Pick<
+  EventConfigVersion,
+  "id" | "effectiveFrom" | "dateOfEvent" | "actions"
+>;
+
+/** One version of an event, with the ID of the event. */
+export type EventForm = Pick<EventConfig, "id" | "dateOfEvent" | "actions">;
 
 /** Copy of `getDeclaration` in `utils.ts`. */
-export function getDeclaration(configuration: EventConfig) {
+export function getDeclaration(configuration: EventForm) {
   const declareAction = configuration.actions.find(
     (action) => action.type === "DECLARE"
   );
@@ -48,14 +41,14 @@ export function getDeclaration(configuration: EventConfig) {
 
 /** Copy of `getDeclarationFields` in `utils.ts`. */
 export function getDeclarationFields(
-  configuration: EventConfig
+  configuration: EventForm
 ): FieldConfig[] {
   return getDeclaration(configuration).pages.flatMap(({ fields }) => fields);
 }
 
 /** Copy of `getActionReviewFields` in `utils.ts`. */
 export function getActionReviewFields(
-  configuration: EventConfig,
+  configuration: EventForm,
   actionType: DeclarationActionType
 ): FieldConfig[] {
   const action = configuration.actions.find(({ type }) => type === actionType);

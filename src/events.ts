@@ -1,10 +1,6 @@
 import { firstName, pickWeighted } from "./data";
-import type {
-  ActionUpdate,
-  UUID,
-  VersionedEventConfig,
-} from "@opencrvs/toolkit/events";
-import { getDeclarationFields } from "./commons/form";
+import type { ActionUpdate, UUID } from "@opencrvs/toolkit/events";
+import { getDeclarationFields, type TrimmedEventConfig } from "./commons/form";
 import {
   AreaRef,
   createHierarchyPicker,
@@ -35,7 +31,7 @@ export type EventSetup = {
   /** In the order of the shared configurations. */
   eventTypes: string[];
   /** Empty when the VUs read the shared configurations. */
-  configurations: VersionedEventConfig[];
+  configurations: TrimmedEventConfig[];
   areas: AreaRef[];
   locations: LocationRef[];
 };
@@ -88,7 +84,8 @@ export function loadEventSetup(): EventSetup {
     config.username,
     config.password
   );
-  const configurations = sharedConfigurations ?? getEventConfigurations(token);
+  const configurations: TrimmedEventConfig[] | null =
+    sharedConfigurations ?? getEventConfigurations(token);
   const locations = listLocations(token);
   const areas = listAdministrativeAreas(token);
   if (!configurations?.length || !locations?.length || !areas?.length) {

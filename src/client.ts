@@ -1,7 +1,7 @@
 import http from "k6/http";
 import { check } from "k6";
-import { randomBytes } from "k6/crypto";
 import { config } from "./config";
+import { uuid } from "./data";
 import type {
   ActionUpdate,
   UUID,
@@ -13,19 +13,6 @@ import {
   type LocationRef,
   SAMPLE_FILES,
 } from "./declaration";
-
-function uuidv4(): string {
-  const b = new Uint8Array(randomBytes(16));
-  b[6] = (b[6] & 0x0f) | 0x40;
-  b[8] = (b[8] & 0x3f) | 0x80;
-  const h = Array.from(b)
-    .map((x) => x.toString(16).padStart(2, "0"))
-    .join("");
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(
-    16,
-    20
-  )}-${h.slice(20)}`;
-}
 
 // ─── tRPC helpers ─────────────────────────────────────────────────────────────
 
@@ -100,7 +87,7 @@ export interface EventRef {
 
 export function createEvent(token: string, type: string): EventRef | null {
   const res = call(token, "event.create", {
-    transactionId: uuidv4(),
+    transactionId: uuid(),
     type,
   });
   return unwrap<EventRef>(res);
@@ -188,15 +175,16 @@ const sampleBytes = new Map(
 /** The documents service stores a file at `{path}{transactionId}.{extension}`. */
 export function uploadFiles(token: string, ...values: ActionUpdate[]): void {
   for (const file of values.flatMap(getFileValues)) {
+    const bytes = sampleBytes.get(file.originalFilename);
+    if (!bytes) {
+      throw new Error(`There is no sample file ${file.originalFilename}`);
+    }
+
     const name = file.path.split("/").pop() ?? "";
     const res = http.post(
       `${config.gatewayUrl}/upload`,
       {
-        file: http.file(
-          sampleBytes.get(file.originalFilename) ?? "",
-          file.originalFilename,
-          file.type
-        ),
+        file: http.file(bytes, file.originalFilename, file.type),
         transactionId: name.slice(0, name.lastIndexOf(".")),
         path: file.path.slice(0, file.path.length - name.length),
       },
@@ -205,10 +193,15 @@ export function uploadFiles(token: string, ...values: ActionUpdate[]): void {
         tags: { name: "upload" },
       }
     );
-    check(res, {
+    const ok = check(res, {
       "upload: stored at the path of the value": (r) =>
         r.status === 200 && r.body === file.path,
     });
+    if (!ok) {
+      console.error(
+        `upload ${res.status}: ${String(res.body).substring(0, 300)}`
+      );
+    }
   }
 }
 
@@ -222,7 +215,7 @@ export function declareEvent(
 ): void {
   call(token, "event.actions.declare.request", {
     eventId,
-    transactionId: uuidv4(),
+    transactionId: uuid(),
     declaration,
     annotation,
     waitFor: false,
@@ -237,7 +230,7 @@ export function assignEvent(
   call(token, "event.actions.assignment.assign", {
     type: "ASSIGN",
     eventId,
-    transactionId: uuidv4(),
+    transactionId: uuid(),
     assignedTo,
     declaration: {},
     waitFor: false,
@@ -253,7 +246,7 @@ export function registerEvent(
   call(token, "event.actions.register.request", {
     type: "REGISTER",
     eventId,
-    transactionId: uuidv4(),
+    transactionId: uuid(),
     declaration,
     annotation,
     waitFor: false,
