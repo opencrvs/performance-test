@@ -1,18 +1,19 @@
 {
-  "core": "v2.2.0",
-  "date": "2026-11-09",
-  "http_req_failed": 0.000049,
+  "core": "develop f5ce69f",
+  "date": "2026-12-23",
+  "http_req_failed": 0.000084,
   "p95": {
-    "auth.authenticate": 705,
-    "auth.verifyCode": 21,
-    "event.actions.assignment.assign": 106,
-    "event.actions.declare.request": 204,
-    "event.actions.register.request": 205,
-    "event.create": 69,
-    "event.get": 78,
-    "event.search": 38,
-    "user.get": 40,
-    "workqueue.count": 39,
-    "workqueue.search": 24
+    "auth.authenticate": 642,
+    "auth.verifyCode": 25,
+    "event.actions.assignment.assign": 457,
+    "event.actions.declare.request": 1041,
+    "event.actions.register.request": 1080,
+    "event.create": 244,
+    "event.get": 276,
+    "event.search": 122,
+    "upload": 43,
+    "user.get": 122,
+    "workqueue.count": 116,
+    "workqueue.search": 68
   }
 }
